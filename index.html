@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BAMBAM Financeiro · Painel</title>
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/forms.css">
+<style>
+  .dash-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 12px;
+    margin-top: 16px;
+  }
+  .card-tela {
+    background: var(--surface-1);
+    border: 0.5px solid var(--border);
+    border-radius: 10px;
+    padding: 18px 20px;
+    text-decoration: none;
+    color: var(--text-primary);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .card-tela:hover {
+    border-color: var(--border-accent);
+    background: color-mix(in srgb, var(--bg-accent) 30%, var(--surface-1));
+    text-decoration: none;
+  }
+  .card-tela .num {
+    font-size: 11px;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    font-weight: 700;
+  }
+  .card-tela .titulo {
+    font-size: 20px;
+    font-weight: 800;
+    color: var(--text-primary);
+  }
+  .card-tela .desc {
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    margin-top: 8px;
+  }
+  .stat-card {
+    background: var(--surface-1);
+    border: 0.5px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 14px;
+  }
+  .stat-card .k {
+    font-size: 10px;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    font-weight: 700;
+  }
+  .stat-card .v {
+    font-size: 24px;
+    font-weight: 900;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+    margin-top: 4px;
+  }
+  .stat-card .v.destaque { color: var(--text-accent); }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <span class="logo">BAMBAM <b>BABY</b></span>
+    <nav class="nav">
+      <a href="index.html" class="ativo">Painel</a>
+      <a href="pedido.html">Pedidos</a>
+      <a href="pedido-novo.html">Pedido Novo</a>
+      <a href="vendas-cadastros.html">Clientes</a>
+      <a href="contas-receber.html">Financeiro</a>
+      <a href="https://banguelim.github.io/bambam-producao/index.html">Produção ↗</a>
+    </nav>
+    <div class="user">
+      <span id="user-email">—</span>
+      <button class="logout" onclick="logout()">sair</button>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <h1>Financeiro</h1>
+
+
+    <div class="dash-grid">
+      <a class="card-tela" href="pedido.html">
+        <span class="num">Vendas</span>
+        <span class="titulo">Pedidos</span>
+        <span class="desc">Pedidos em aberto e concluídos — buscar, acompanhar, abrir pra editar</span>
+      </a>
+      <a class="card-tela" href="pedido-novo.html">
+        <span class="num">Vendas</span>
+        <span class="titulo">Pedido Novo</span>
+        <span class="desc">Entrada de pedido de venda — cliente, itens por ref/cor/tamanho, romaneios</span>
+      </a>
+      <a class="card-tela" href="vendas-cadastros.html">
+        <span class="num">Vendas</span>
+        <span class="titulo">Clientes</span>
+        <span class="desc">Clientes, vendedores e tabelas de preço de venda</span>
+      </a>
+      <a class="card-tela" href="contas-receber.html">
+        <span class="num">Financeiro</span>
+        <span class="titulo">Financeiro</span>
+        <span class="desc">Contas a receber — parcelas dos pedidos, baixa de pagamento</span>
+      </a>
+      <a class="card-tela" href="https://banguelim.github.io/bambam-producao/index.html">
+        <span class="num">Outro sistema</span>
+        <span class="titulo">Produção ↗</span>
+        <span class="desc">Corte, designação, retorno, arremate, estoque e pagamento de costureiras</span>
+      </a>
+    </div>
+  </div>
+
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+  <script src="js/firebase-config.js"></script>
+  <script src="js/acesso.js"></script>
+  <script src="js/auth.js"></script>
+  <script src="js/utils.js"></script>
+  <script src="js/db.js"></script>
+  <script>
+    protegerRota();
+  </script>
+</body>
+</html>
