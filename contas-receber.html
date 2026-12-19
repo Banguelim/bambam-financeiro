@@ -7,13 +7,21 @@
 <link rel="stylesheet" href="css/base.css">
 <link rel="stylesheet" href="css/forms.css">
 <style>
-  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
-  .stat-card { background: var(--surface-1); border: 0.5px solid var(--border); border-radius: 8px; padding: 12px 14px; }
-  .stat-card .k { font-size: 10px; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.5px; font-weight: 700; }
-  .stat-card .v { font-size: 20px; font-weight: 900; color: var(--text-primary); font-variant-numeric: tabular-nums; margin-top: 4px; }
-  .stat-card .v.danger { color: var(--text-danger); }
+  /* Totais gerais: pequenos, numa linha só */
+  .stats-mini { display: flex; gap: 18px; flex-wrap: wrap; align-items: baseline; margin-bottom: 10px; font-size: 12px; color: var(--text-secondary); }
+  .stats-mini .item b { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text-primary); }
+  .stats-mini .item b.danger { color: var(--text-danger); }
+  .stats-mini .item b.warn { color: var(--warning); }
+  .stats-mini .item b.ok { color: var(--success); }
+
+  /* Resultado da pesquisa e vencendo hoje: grandes */
+  .stats-big { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 14px; }
+  .stat-card { background: var(--surface-1); border: 0.5px solid var(--border); border-radius: 8px; padding: 14px 16px; }
+  .stat-card .k { font-size: 11px; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.5px; font-weight: 700; }
+  .stat-card .v { font-size: 30px; font-weight: 900; color: var(--text-primary); font-variant-numeric: tabular-nums; margin-top: 4px; }
   .stat-card .v.warn { color: var(--warning); }
-  .stat-card .v.ok { color: var(--success); }
+  .stat-card .det { font-size: 12px; color: var(--text-secondary); margin-top: 4px; }
+  .stat-card .det b { color: var(--text-primary); }
 
   .filtros { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 12px; background: var(--surface-2); border: 0.5px solid var(--border); border-radius: 8px; padding: 12px 14px; }
   .filtros .campo { display: flex; flex-direction: column; gap: 4px; }
@@ -54,6 +62,11 @@
   }
   .barra-juntar.visivel { display: flex; }
   .barra-juntar b { color: var(--text-primary); }
+
+  @media (max-width: 600px) {
+    .stats-big { grid-template-columns: 1fr; }
+    .stat-card .v { font-size: 26px; }
+  }
 </style>
 </head>
 <body>
@@ -76,11 +89,26 @@
   <div class="wrap">
     <h1 style="margin-bottom:10px">Contas a Receber</h1>
 
-    <div class="stats">
-      <div class="stat-card"><div class="k">Em aberto</div><div class="v warn" id="s-aberto">—</div></div>
-      <div class="stat-card"><div class="k">Vencidas</div><div class="v danger" id="s-vencido">—</div></div>
-      <div class="stat-card"><div class="k">Recebido (pago)</div><div class="v ok" id="s-pago">—</div></div>
-      <div class="stat-card"><div class="k">Total de parcelas</div><div class="v" id="s-total">—</div></div>
+    <!-- Totais gerais (pequenos) -->
+    <div class="stats-mini">
+      <span class="item">Em aberto: <b class="warn" id="s-aberto">—</b></span>
+      <span class="item">Vencidas: <b class="danger" id="s-vencido">—</b></span>
+      <span class="item">Recebido (pago): <b class="ok" id="s-pago">—</b></span>
+      <span class="item">Total de parcelas: <b id="s-total">—</b></span>
+    </div>
+
+    <!-- Destaques (grandes) -->
+    <div class="stats-big">
+      <div class="stat-card">
+        <div class="k">Total da pesquisa</div>
+        <div class="v" id="s-pesquisa">—</div>
+        <div class="det" id="s-pesquisa-det">—</div>
+      </div>
+      <div class="stat-card">
+        <div class="k">Vencendo hoje</div>
+        <div class="v warn" id="s-hoje">—</div>
+        <div class="det" id="s-hoje-det">—</div>
+      </div>
     </div>
 
     <div class="filtros">
@@ -103,6 +131,14 @@
         <input type="date" id="f-data-ate">
       </div>
       <div class="campo">
+        <label class="lbl" title="Data em que a venda foi concluída">Emissão de</label>
+        <input type="date" id="f-emi-de">
+      </div>
+      <div class="campo">
+        <label class="lbl">até</label>
+        <input type="date" id="f-emi-ate">
+      </div>
+      <div class="campo">
         <label class="lbl">Pagamento de</label>
         <input type="date" id="f-pag-de">
       </div>
@@ -123,11 +159,6 @@
       <div class="campo">
         <button class="btn btn-secondary" id="btn-limpar-filtros" style="padding:8px 14px">✕ limpar</button>
       </div>
-    </div>
-
-    <div class="totais" id="total-periodo" style="display:none;margin-bottom:10px;font-size:13px;color:var(--text-secondary)">
-      Total no período filtrado: <b id="total-periodo-valor" style="color:var(--text-primary)">R$ 0,00</b>
-      (<span id="total-periodo-qtd">0</span> parcela(s))
     </div>
 
     <div class="barra-juntar" id="barra-juntar">
