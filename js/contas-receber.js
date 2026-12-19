@@ -16,6 +16,8 @@ let carregandoPagas = false;
 // Pagas buscadas por período de pagamento (só lê as do intervalo, não o histórico todo).
 // Chave "de|ate" -> lista. Cada período já buscado fica guardado e não gasta leitura de novo.
 const cachePeriodos = new Map();
+// Pagas buscadas por período de EMISSÃO (data em que a venda foi concluída). Mesma ideia: só lê o intervalo.
+const cachePeriodosEmi = new Map();
 let selecionadas = new Set();   // ids das parcelas marcadas pra juntar
 // CNPJ e vendedor vêm do cadastro do cliente (a parcela só guarda cliente_id
 // e o nome). Clientes são ~200 docs — leve.
@@ -32,6 +34,8 @@ async function init() {
   document.getElementById('f-data-ate').addEventListener('change', render);
   document.getElementById('f-pag-de').addEventListener('change', onFiltroPagamento);
   document.getElementById('f-pag-ate').addEventListener('change', onFiltroPagamento);
+  document.getElementById('f-emi-de').addEventListener('change', onFiltroEmissao);
+  document.getElementById('f-emi-ate').addEventListener('change', onFiltroEmissao);
   document.getElementById('f-vendedor').addEventListener('change', render);
   document.getElementById('btn-limpar-filtros').addEventListener('click', () => {
     document.getElementById('f-status').value = 'pendentes';
@@ -40,6 +44,8 @@ async function init() {
     document.getElementById('f-data-ate').value = '';
     document.getElementById('f-pag-de').value = '';
     document.getElementById('f-pag-ate').value = '';
+    document.getElementById('f-emi-de').value = '';
+    document.getElementById('f-emi-ate').value = '';
     document.getElementById('f-vendedor').value = '';
     render();
   });
@@ -129,6 +135,57 @@ async function carregarPagasPeriodo() {
   render();
 }
 
+// ---- Filtro por data de EMISSÃO (data_emissao = dia em que a venda foi concluída) ----
+function filtroEmissaoAtivo() {
+  return !!(document.getElementById('f-emi-de').value || document.getElementById('f-emi-ate').value);
+}
+function chavePeriodoEmi() {
+  const de = document.getElementById('f-emi-de').value || '0000-01-01';
+  const ate = document.getElementById('f-emi-ate').value || '9999-12-31';
+  return { de, ate, chave: de + '|' + ate };
+}
+// Parcelas pagas emitidas dentro de um período. Lê só o intervalo de data_emissao
+// (campo único, índice automático do Firestore) e fica só com as pagas — as em
+// aberto já estão carregadas na tela.
+async function listarContasReceberPagasEmissao(de, ate) {
+  const snap = await colContasReceber()
+    .where('data_emissao', '>=', de)
+    .where('data_emissao', '<=', ate)
+    .get();
+  const contas = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(c => c.status === 'pago');
+  contas.sort((a, b) => (a.data_emissao || '').localeCompare(b.data_emissao || ''));
+  return contas;
+}
+async function carregarPagasEmissao() {
+  const { de, ate, chave } = chavePeriodoEmi();
+  if (contasPagasCache === null && !cachePeriodosEmi.has(chave)) {
+    if (carregandoPagas) return;
+    carregandoPagas = true;
+    const corpo = document.getElementById('contas-corpo');
+    corpo.innerHTML = `<tr><td colspan="9" style="text-align:center;padding:24px;color:var(--text-muted)">Buscando vendas emitidas no período...</td></tr>`;
+    try {
+      cachePeriodosEmi.set(chave, await listarContasReceberPagasEmissao(de, ate));
+    } catch (e) {
+      toast('Erro ao buscar por emissão: ' + e.message, 'err');
+    } finally {
+      carregandoPagas = false;
+    }
+  }
+  render();
+}
+// Mexeu na data de emissão: só vai ao Firebase se o status pedir as pagas
+// (em aberto/vencidas é filtro local, sem leitura nova).
+async function onFiltroEmissao() {
+  const f = document.getElementById('f-status').value;
+  const precisaPagas = f === 'pago' || f === 'todos';
+  if (precisaPagas && !filtroPagamentoAtivo()) {
+    if (filtroEmissaoAtivo()) await carregarPagasEmissao();
+    else await onFiltroChange();
+  } else {
+    render();
+  }
+}
+
 // Filtros "Só pagas"/"Todas" precisam do histórico inteiro e disparam a carga
 // pesada (uma vez só, depois fica em cache) — só quando pedido. A busca por data
 // de pagamento NÃO passa por aqui: ela lê só o período (carregarPagasPeriodo).
@@ -137,6 +194,7 @@ async function onFiltroChange() {
   if (filtroPagamentoAtivo()) { render(); return; } // com data de pagamento, o período manda
   const precisaPagas = filtro === 'pago' || filtro === 'todos';
   if (precisaPagas && contasPagasCache === null) {
+    if (filtroEmissaoAtivo()) { await carregarPagasEmissao(); return; } // com emissão, lê só o período
     if (carregandoPagas) return;
     if (!confirm(`Ver as pagas vai ler o histórico inteiro (${agregadosPago.qtd.toLocaleString('pt-BR')} contas).\n` +
                  `O limite grátis do Firebase é 50.000 leituras por dia para TODO o sistema (inclusive o ponto).\n\nContinuar?`)) {
@@ -172,6 +230,9 @@ function render() {
   const pagDe = document.getElementById('f-pag-de').value;
   const pagAte = document.getElementById('f-pag-ate').value;
   const filtraPag = !!(pagDe || pagAte);
+  const emiDe = document.getElementById('f-emi-de').value;
+  const emiAte = document.getElementById('f-emi-ate').value;
+  const filtraEmi = !!(emiDe || emiAte);
   const vendedor = document.getElementById('f-vendedor').value;
   const buscaDigitos = soDigitos(busca);
   const precisaPagas = filtro === 'pago' || filtro === 'todos';
@@ -186,8 +247,15 @@ function render() {
       todasContas = doPeriodo;
     }
   } else {
-    if (precisaPagas && contasPagasCache === null) return; // ainda carregando — onFiltroChange chama render() de novo quando terminar
-    todasContas = precisaPagas ? contasPendentes.concat(contasPagasCache) : contasPendentes;
+    if (precisaPagas && contasPagasCache === null) {
+      // Sem o histórico inteiro: só dá pra mostrar as pagas se houver período de emissão já buscado
+      if (!filtraEmi) return; // ainda carregando — onFiltroChange chama render() de novo quando terminar
+      const doPeriodoEmi = cachePeriodosEmi.get(chavePeriodoEmi().chave);
+      if (!doPeriodoEmi) return; // ainda buscando — carregarPagasEmissao chama render() de novo
+      todasContas = contasPendentes.concat(doPeriodoEmi);
+    } else {
+      todasContas = precisaPagas ? contasPendentes.concat(contasPagasCache) : contasPendentes;
+    }
   }
 
   const filtradas = todasContas.filter(c => {
@@ -200,6 +268,9 @@ function render() {
     }
     if (dataDe && (!c.data_vencimento || c.data_vencimento < dataDe)) return false;
     if (dataAte && (!c.data_vencimento || c.data_vencimento > dataAte)) return false;
+    // Data de emissão (venda concluída): parcela sem essa data não entra quando o filtro está ativo
+    if (emiDe && (!c.data_emissao || c.data_emissao < emiDe)) return false;
+    if (emiAte && (!c.data_emissao || c.data_emissao > emiAte)) return false;
     // Data de pagamento: só parcelas pagas, dentro do período
     if (filtraPag) {
       if (st !== 'pago' || !c.data_pagamento) return false;
@@ -220,10 +291,9 @@ function render() {
     return true;
   });
 
-  // Total do período (só aparece quando tem filtro de data ativo)
-  const infoPeriodo = document.getElementById('total-periodo');
-  if (dataDe || dataAte || filtraPag) {
-    // Valor da parcela (pago = o que foi recebido; aberto = valor atual). "Sem juros" tira os juros lançados nela.
+  // TOTAL DA PESQUISA (card grande): soma de tudo que está na lista filtrada.
+  // Valor da parcela (pago = o que foi recebido; aberto = valor atual). "Sem juros" tira os juros lançados nela.
+  {
     let total = 0, semJuros = 0;
     filtradas.forEach(c => {
       const base = statusReal(c) === 'pago' ? (c.valor_pago ?? c.valor ?? 0) : (c.valor || 0);
@@ -234,19 +304,25 @@ function render() {
     total = Math.round(total * 100) / 100;
     semJuros = Math.round(semJuros * 100) / 100;
     const jurosTotal = Math.round((total - semJuros) * 100) / 100;
-    infoPeriodo.innerHTML =
-      `Total no período filtrado: <b style="color:var(--text-primary)">${formatBRL(total)}</b> ` +
-      `(<span>${filtradas.length}</span> parcela(s)) — ` +
-      `<b style="color:var(--success)">sem juros: ${formatBRL(semJuros)}</b>` +
+    document.getElementById('s-pesquisa').textContent = formatBRL(total);
+    document.getElementById('s-pesquisa-det').innerHTML =
+      `<b>${filtradas.length}</b> parcela(s) · sem juros: <b>${formatBRL(semJuros)}</b>` +
       (jurosTotal > 0 ? ` · juros: <b style="color:var(--warning)">${formatBRL(jurosTotal)}</b>` : '');
-    infoPeriodo.style.display = '';
-  } else {
-    infoPeriodo.style.display = 'none';
   }
 
-  // Estatísticas: aberto/vencido vêm de contasPendentes (sempre completo e
-  // leve); pago vem dos agregados (ou do cache, se já foi carregado — fica
-  // mais preciso ainda, mas os agregados já bastam).
+  // VENCENDO HOJE (card grande): parcelas em aberto com vencimento hoje.
+  // Não depende dos filtros — sempre mostra o dia de hoje.
+  {
+    const hoje = hojeISO();
+    const venceHoje = contasPendentes.filter(c => c.data_vencimento === hoje);
+    const somaHoje = Math.round(venceHoje.reduce((a, c) => a + (c.valor || 0), 0) * 100) / 100;
+    document.getElementById('s-hoje').textContent = formatBRL(somaHoje);
+    document.getElementById('s-hoje-det').innerHTML = `<b>${venceHoje.length}</b> parcela(s) vencem hoje`;
+  }
+
+  // Totais gerais (pequenos): aberto/vencido vêm de contasPendentes (sempre
+  // completo e leve); pago vem dos agregados (ou do cache, se já foi
+  // carregado — fica mais preciso ainda, mas os agregados já bastam).
   let somaAberto = 0, somaVencido = 0;
   contasPendentes.forEach(c => {
     const st = statusReal(c);
@@ -421,8 +497,13 @@ async function salvarTrocaVendedor() {
 async function recarregarApos(ajustarCache) {
   if (contasPagasCache !== null && ajustarCache) ajustarCache(contasPagasCache);
   cachePeriodos.clear(); // os períodos guardados ficaram desatualizados
+  cachePeriodosEmi.clear();
   await carregar();
   if (filtroPagamentoAtivo() && contasPagasCache === null) await carregarPagasPeriodo();
+  else if (filtroEmissaoAtivo() && contasPagasCache === null) {
+    const f = document.getElementById('f-status').value;
+    if (f === 'pago' || f === 'todos') await carregarPagasEmissao();
+  }
 }
 
 // Salva a observação da parcela ao sair do campo (blur) — só grava se
