@@ -11,8 +11,11 @@
 // Lista = ['tela1', 'tela2', ...]  — só as telas listadas
 //
 // Nomes de tela válidos (arquivo .html sem o .html):
-//   'index'  'pedido'  'pedido-novo'  'vendas-cadastros'  'contas-receber'
+//   'index'  'pedido'  'pedido-novo'  'vendas-cadastros'  'contas-receber'  'folha'
 //   (quando criar a tela nova, acrescente aqui: 'contas-pagar')
+//
+// A FOLHA tem lista própria: quem ganhar acesso a ela também precisa entrar
+// no ADMINS do folha.html e nas regras do Firebase.
 
 const PERMISSOES = {
   'pss@bambam.com':               'todas',
@@ -46,8 +49,22 @@ function telaAtual() {
   return arquivo.replace('.html', '').trim() || 'index';
 }
 
+// Coloca o link "Folha" no menu de todas as telas (só pra quem pode ver),
+// sem precisar editar cada arquivo HTML
+function incluirLinkFolha(email) {
+  if (!podeAcessar(email, 'folha')) return;
+  const nav = document.querySelector('.topbar .nav');
+  if (!nav || nav.querySelector('a[href="folha.html"]')) return;
+  const a = document.createElement('a');
+  a.href = 'folha.html';
+  a.textContent = 'Folha';
+  // antes do link "Produção ↗", se existir
+  nav.insertBefore(a, nav.querySelector('a[href^="http"]'));
+}
+
 // Esconde do menu (topbar) os links que o usuário não pode acessar
 function ajustarMenuPorPermissao(email) {
+  incluirLinkFolha(email);
   const perms = PERMISSOES[String(email || '').toLowerCase()];
   if (!perms || perms === 'todas') return;
   const links = document.querySelectorAll('.topbar .nav a');
