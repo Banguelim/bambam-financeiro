@@ -25,27 +25,34 @@
  <div class="user"><span id="user-email">—</span><button class="logout" onclick="logout()">sair</button></div>
 </div>
 <div class="wrap">
- <h1>Folha</h1>
+ <p><button class="btn btn-primary" id="ab-folha" onclick="tela('folha')">Folha do mês</button>
+    <button class="btn btn-secondary" id="ab-cad" onclick="tela('cad')">Cadastro de funcionários</button></p>
+ <div id="t-folha">
+ <h1>Folha do mês</h1>
  <div class="linha" style="gap:28px">
   <label>Mês trabalhado<input type="month" id="mes"></label>
   <div>PAGAMENTO no começo de <span id="t-mp"></span><br><b id="t-pag" style="font-size:30px"></b></div>
+  <div>FÉRIAS com início no mês<br><b id="t-fer" style="font-size:30px"></b></div>
   <div>VALE dia 20 de <span id="t-mv"></span><br><b id="t-vale" style="font-size:30px"></b></div>
   <label>Filtrar por nome<input type="search" id="filtro"></label>
+  <label>Importar recibos de férias (PDF)<input type="file" id="fer" accept=".pdf"></label>
  </div>
  <div class="rolagem"><table><thead><tr><th>Nome</th><th>Fixo</th><th>Vale</th><th>Compras</th><th>Eventual (+ ou −)</th><th>Observação</th><th>A pagar</th></tr></thead><tbody id="corpo"></tbody></table></div>
 
- <details><summary><b>Cadastro do funcionário</b></summary>
-  <div class="linha"><label>Funcionário<select id="c-id"></select></label><label>Nome<input id="c-nome"></label>
-   <label>Entrada<input type="date" id="c-entrada"></label><label>Registro<input type="date" id="c-registro"></label><label>Saída<input type="date" id="c-saida"></label></div>
+ </div>
+ <div id="t-cad" style="display:none">
+ <h1>Cadastro de funcionários</h1>
+  <div class="linha"><label>Mostrar<select id="c-sit"><option value="ativos">Ativos</option><option value="inativos">Inativos</option><option value="todos">Todos</option></select></label><label>Funcionário<select id="c-id"></select></label><label>Nome<input id="c-nome"></label>
+   <label>Entrada<input type="date" id="c-entrada"></label><label>Registro<input type="date" id="c-registro"></label><label>Saída<input type="date" id="c-saida"></label><b id="c-estado"></b><button class="btn btn-secondary" id="c-ativar" style="display:none"></button></div>
   <div class="linha"><label>Valores a partir de<input type="month" id="c-de"></label><span id="campos" style="display:contents"></span>
    <label>Reajuste: pagar a diferença na folha de<input type="month" id="c-rep"></label>
    <button class="btn btn-primary" id="c-salvar">Salvar cadastro</button></div>
   <div class="linha"><label>Empréstimo: valor da parcela<input type="number" step="0.01" id="e-valor"></label><label>Nº de parcelas<input type="number" id="e-n"></label>
    <label>Mês trabalhado da 1ª<input type="month" id="e-de"></label><button class="btn btn-secondary" id="e-add">Incluir empréstimo</button><div id="e-lista"></div></div>
- </details>
  <details><summary><b>Preencher pela primeira vez</b></summary>
   <div class="linha"><label>1º Contracheques (PDF)<input type="file" id="pdf" accept=".pdf"></label><label>2º Planilha<input type="file" id="xls" accept=".xlsm,.xlsx"></label></div>
  </details>
+ </div>
 </div>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
@@ -73,9 +80,12 @@ const versao = (f,mes) => (f.hist||[]).filter(h => h.de <= mes).sort((a,b) => a.
 function conta(f, mes) {
   const v = versao(f,mes), m = meses[f.id] || {}, g = k => v[k] || 0;
   const parcelas = (f.emp||[]).filter(e => mes >= e.de && idx(mes)-idx(e.de) < e.n).reduce((a,e) => a+e.valor, 0);
-  const fixo = cent(g('salario')+g('premio')+g('grat')+g('familia')+g('fora')-g('inss')-g('saude')-parcelas);
+  // nos dias de férias o salário já foi pago no recibo
+  const frac = 1 - Math.min(30, m.dias||0)/30;
+  const desc = Math.max(0, parcelas - (m.ferParc||0));
+  const fixo = cent((g('salario')+g('premio')+g('grat')-g('inss'))*frac + g('familia')+g('fora')-g('saude')-desc);
   const vale = m.vale ?? g('vale');
-  return {fixo, vale, compras: m.compras||0, eventual: m.eventual||0, obs: m.obs||'', parcelas,
+  return {fixo, vale, compras: m.compras||0, eventual: m.eventual||0, obs: m.obs||'', parcelas: desc, dias: m.dias||0, ferias: m.ferias||0,
     pagar: cent(fixo - vale - (m.compras||0) + (m.eventual||0))};
 }
 async function carregar() {
@@ -86,24 +96,23 @@ async function carregar() {
     funcs = f.docs.map(d => ({id:d.id, ...d.data()})).sort((a,b) => a.nome.localeCompare(b.nome));
     meses = {};
     l.docs.filter(d => d.id.startsWith('m_')).forEach(d => meses[d.data().func] = d.data());
-    const sel = $('c-id').value;
-    $('c-id').innerHTML = '<option value="">+ novo</option>' + funcs.map(x => `<option value="${x.id}">${esc(x.nome)}</option>`).join('');
-    $('c-id').value = sel;
+    listar($('c-id').value);
     render();
   } catch (e) { alert('Erro ao carregar: ' + e.message); }
 }
 function render() {
   const mes = $('mes').value, q = sem($('filtro').value);
-  let pag = 0, vales = 0;
+  let pag = 0, vales = 0, fer = 0;
   $('corpo').innerHTML = funcs.filter(f => (!f.saida || f.saida >= mes+'-01') && (!f.entrada || f.entrada <= mes+'-31') && sem(f.nome).includes(q)).map(f => {
     const c = conta(f,mes);
-    pag += Math.max(0,c.pagar); vales += c.vale;
+    pag += Math.max(0,c.pagar); vales += c.vale; fer += c.ferias;
     const inp = (k,v,t) => `<input ${t||'type="number" step="0.01" style="width:100px"'} value="${esc(v||'')}" onchange="gravar('${f.id}','${k}',this.value)">`;
-    return `<tr><td>${esc(f.nome)}</td><td>${brl(c.fixo)}${c.parcelas ? '<br><small>parcela −'+brl(c.parcelas)+'</small>' : ''}</td>
+    const nota = c.dias ? `<br><small>férias ${c.dias} dias${c.ferias ? ' · recibo '+brl(c.ferias) : ''} <a href="#" onclick="tirarFerias('${f.id}');return false">apagar</a></small>` : '';
+    return `<tr><td><a href="#" onclick="abrirCadastro('${f.id}');return false">${esc(f.nome)}</a>${nota}</td><td>${brl(c.fixo)}${c.parcelas ? '<br><small>parcela −'+brl(c.parcelas)+'</small>' : ''}</td>
       <td>${inp('vale',c.vale)}</td><td>${inp('compras',c.compras)}</td><td>${inp('eventual',c.eventual)}</td>
       <td>${inp('obs',c.obs,'style="width:150px"')}</td><td class="${c.pagar<0?'neg':''}"><b>${brl(c.pagar)}</b></td></tr>`;
   }).join('');
-  $('t-pag').textContent = brl(pag); $('t-vale').textContent = brl(vales);
+  $('t-pag').textContent = brl(pag); $('t-vale').textContent = brl(vales); $('t-fer').textContent = brl(fer);
   $('t-mp').textContent = br(soma(mes,1)); $('t-mv').textContent = br(mes);
 }
 async function gravar(id,k,valor) {
@@ -114,11 +123,95 @@ async function gravar(id,k,valor) {
   catch (e) { alert('Não salvou: ' + e.message); carregar(); }
 }
 
+// ---- Férias ----
+//FER
+function lerFerias(texto) {
+  const num = v => Number(v.replace(/\./g,'').replace(',','.'));
+  const g = texto.match(/Gozo das Férias\s*(\d{2})\/(\d{2})\/(\d{4})\s*a?\s*(\d{2})\/(\d{2})\/(\d{4})/);
+  const liq = texto.match(/importância de\s*R\$\s*([\d.]+,\d{2})/);
+  const p = texto.match(/645 Provisão[^\n]*?([\d.]+,\d{2})/);
+  return g && liq ? {ini:`${g[3]}-${g[2]}-${g[1]}`, fim:`${g[6]}-${g[5]}-${g[4]}`, liquido:num(liq[1]), parc: p ? num(p[1]) : 0} : null;
+}
+// quantos dias de férias caem em cada mês
+function diasPorMes(ini, fim) {
+  const r = {};
+  for (let t = Date.parse(ini); t <= Date.parse(fim); t += 864e5) { const m = new Date(t).toISOString().slice(0,7); r[m] = (r[m]||0)+1; }
+  for (const m in r) { const [a,b] = m.split('-').map(Number); if (r[m] === new Date(a,b,0).getDate()) r[m] = 30; }
+  return r;
+}
+//FIMFER
+$('fer').onchange = async ev => {
+  try {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    const doc = await pdfjsLib.getDocument({data:await ev.target.files[0].arrayBuffer()}).promise;
+    const lidos = [], fora = [];
+    for (let p = 1; p <= doc.numPages; p++) {
+      const t = await (await doc.getPage(p)).getTextContent();
+      const texto = linhasDe(t.items);
+      const r = lerFerias(texto), limpo = sem(texto);
+      const f = funcs.filter(x => limpo.includes(sem(x.nome))).sort((a,b) => b.nome.length-a.nome.length)[0];
+      if (r && f) lidos.push({...r, f}); else fora.push(p);
+    }
+    const aviso = fora.length ? `\nNão li as páginas ${fora.join(', ')} (funcionário sem cadastro ou outro modelo).` : '';
+    if (!lidos.length) return alert('Nenhum recibo importado.' + aviso);
+    if (!confirm(lidos.map(r => `${r.f.nome}: ${brl(r.liquido)}, de ${br(r.ini)} a ${br(r.fim)}`).join('\n') + aviso + '\nImportar?')) return;
+    const lote = db.batch();
+    for (const r of lidos) Object.entries(diasPorMes(r.ini, r.fim)).forEach(([mes,dias], i) =>
+      lote.set(colL.doc(`m_${mes}_${r.f.id}`), {mes, func:r.f.id, dias, ferias: i ? 0 : r.liquido, ferParc: i ? 0 : r.parc}, {merge:true}));
+    await lote.commit();
+    $('mes').value = lidos[0].ini.slice(0,7);
+    await carregar();
+  } catch (e) { alert(e.message); } finally { ev.target.value = ''; }
+};
+function linhasDe(items) {
+  const l = [];
+  items.filter(i => i.str.trim()).map(i => ({s:i.str.trim(), x:i.transform[4], y:i.transform[5]})).sort((a,b) => b.y-a.y)
+    .forEach(i => { const u = l[l.length-1]; u && u.y-i.y <= 3 ? u.i.push(i) : l.push({y:i.y, i:[i]}); });
+  return l.map(x => x.i.sort((a,b) => a.x-b.x).map(i => i.s).join(' ')).join('\n');
+}
+async function tirarFerias(id) {
+  if (!confirm('Apagar as férias deste funcionário neste mês?')) return;
+  try { await colL.doc(`m_${$('mes').value}_${id}`).set({dias:0, ferias:0, ferParc:0}, {merge:true}); carregar(); } catch (e) { alert(e.message); }
+}
+
 // ---- Cadastro ----
+function tela(t) {
+  for (const x of ['folha','cad']) {
+    $('t-'+x).style.display = x === t ? '' : 'none';
+    $('ab-'+x).className = 'btn ' + (x === t ? 'btn-primary' : 'btn-secondary');
+  }
+}
+function abrirCadastro(id) { listar(id); mostrar(); tela('cad'); }
+// inativo = já tem data de saída que chegou
+const hojeISO = () => new Date().toLocaleDateString('sv-SE');
+const inativo = f => !!f.saida && f.saida <= hojeISO();
+function listar(sel) {
+  const s = $('c-sit').value;
+  const lista = funcs.filter(f => f.id === sel || s === 'todos' || (s === 'inativos') === inativo(f));
+  $('c-id').innerHTML = '<option value="">+ novo</option>' + lista.map(f => `<option value="${f.id}">${esc(f.nome)}${inativo(f) ? ' (inativo)' : ''}</option>`).join('');
+  $('c-id').value = sel || '';
+}
+$('c-sit').onchange = () => { listar(''); mostrar(); };
+$('c-ativar').onclick = async () => {
+  const f = atual();
+  let saida = '';
+  if (inativo(f)) { if (!confirm(`Reativar ${f.nome}?`)) return; }
+  else {
+    const d = prompt(`Data de saída de ${f.nome} (DD/MM/AAAA):`, hojeISO().split('-').reverse().join('/'));
+    if (!d) return;
+    const m = d.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    saida = m ? `${m[3]}-${m[2]}-${m[1]}` : '';
+    if (!saida || isNaN(Date.parse(saida))) return alert('Data inválida');
+  }
+  try { await colF.doc(f.id).update({saida}); await carregar(); listar(f.id); mostrar(); } catch (e) { alert(e.message); }
+};
 $('campos').innerHTML = Object.entries(CAMPOS).map(([k,r]) => `<label>${r}<input type="number" step="0.01" id="c-${k}" style="width:100px"></label>`).join('');
 const atual = () => funcs.find(f => f.id === $('c-id').value);
 function mostrar() {
   const f = atual() || {};
+  $('c-estado').textContent = f.id ? (inativo(f) ? 'INATIVO' : 'ATIVO') : '';
+  $('c-ativar').style.display = f.id ? '' : 'none';
+  $('c-ativar').textContent = inativo(f) ? 'Reativar' : 'Inativar';
   ['nome','entrada','registro','saida'].forEach(k => $('c-'+k).value = f[k] || '');
   const v = versao(f, $('c-de').value);
   Object.keys(CAMPOS).forEach(k => $('c-'+k).value = v[k] || '');
