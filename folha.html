@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BAMBAM · Folha</title>
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/forms.css">
+<style>
+ .linha{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px;background:var(--surface-2);border:.5px solid var(--border);border-radius:8px;padding:12px}
+ .linha label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-secondary)}
+ .linha input,.linha select{padding:8px;font-size:13px}
+ table{width:100%;border-collapse:collapse;font-size:13px;margin-bottom:20px}
+ th,td{padding:7px 8px;border-bottom:.5px dashed var(--border);text-align:right;font-variant-numeric:tabular-nums}
+ th:first-child,td:first-child{text-align:left}
+ .neg,.aviso{color:var(--text-danger)}
+ .rolagem{overflow-x:auto}
+ a.nome{cursor:pointer;text-decoration:underline}
+</style>
+</head>
+<body>
+<div class="topbar">
+ <span class="logo">BAMBAM <b>BABY</b></span>
+ <nav class="nav"><a href="index.html">Painel</a><a href="contas-receber.html">Financeiro</a><a href="folha.html" class="ativo">Folha</a></nav>
+ <div class="user"><span id="user-email">—</span><button class="logout" onclick="logout()">sair</button></div>
+</div>
+<div class="wrap">
+ <h1>Folha de pagamento</h1>
+ <div class="linha">
+  <label>Mês trabalhado<input type="month" id="mes"></label>
+  <label>Importar contracheques (PDF)<input type="file" id="pdf" accept=".pdf"></label>
+ </div>
+ <div class="rolagem"><table>
+  <thead><tr><th>Funcionário</th><th>Contracheque</th><th>Acréscimos</th><th>Vales</th><th>Descontos</th><th>Líquido a pagar</th><th>Saída total</th></tr></thead>
+  <tbody id="resumo"></tbody>
+ </table></div>
+
+ <h3>Novo lançamento</h3>
+ <div class="linha">
+  <label>Funcionário<select id="l-func"></select></label>
+  <label>Tipo<select id="l-tipo"></select></label>
+  <label>Data<input type="date" id="l-data"></label>
+  <label>Valor<input type="number" id="l-valor" step="0.01" min="0"></label>
+  <label>Observação<input id="l-obs"></label>
+  <label><span>Já está no contracheque?</span><input type="checkbox" id="l-ja"></label>
+  <button class="btn btn-primary" id="l-salvar">Salvar lançamento</button>
+ </div>
+ <div class="rolagem"><table><tbody id="lancs"></tbody></table></div>
+
+ <h3>Cadastro de funcionário</h3>
+ <div class="linha">
+  <label>Nome<input id="f-nome"></label>
+  <label>Entrada<input type="date" id="f-entrada"></label>
+  <label>Registro<input type="date" id="f-registro"></label>
+  <label>Saída<input type="date" id="f-saida"></label>
+  <button class="btn btn-primary" id="f-salvar">Salvar funcionário</button>
+  <button class="btn btn-secondary" id="f-novo">Limpar</button>
+ </div>
+ <p id="f-lista"></p>
+</div>
+
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="js/firebase-config.js"></script>
+<script src="js/auth.js"></script>
+<script>
+// Quem pode ver a folha (a mesma lista vai nas regras do Firebase)
+const ADMINS = ['pss@bambam.com','beutimar@bambam.com','braulio@bambam.com'];
+const TIPOS = {vale:'Vale / adiantamento', bonus:'Bônus', ferias:'Férias + 1/3', decimo:'13º salário',
+  semreg:'Salário sem registro', credito:'Outro crédito', compras:'Compras', desconto:'Outro desconto'};
+const CREDITOS = ['bonus','ferias','decimo','semreg','credito'];
+const colF = db.collection('folha_funcionarios'), colL = db.collection('folha_lancamentos');
+const $ = id => document.getElementById(id);
+const brl = v => (v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const esc = s => String(s||'').replace(/[&<>"']/g, c => '&#'+c.charCodeAt(0)+';');
+const data = s => s ? s.split('-').reverse().join('/') : '';
+let funcs = [], lancs = [], editando = null;
+
+async function carregar() {
+  try {
+    const mes = $('mes').value;
+    const [f, l] = await Promise.all([colF.get(), colL.where('mes','==',mes).get()]);
+    if (mes !== $('mes').value) return;
+    funcs = f.docs.map(d => ({id:d.id, ...d.data()})).sort((a,b) => a.nome.localeCompare(b.nome));
+    lancs = l.docs.map(d => ({id:d.id, ...d.data()})).sort((a,b) => (a.data||'').localeCompare(b.data||''));
+    render();
+  } catch (e) { alert('Erro ao carregar: ' + e.message); }
+}
+const ativos = () => funcs.filter(f => (!f.saida || f.saida >= $('mes').value+'-01') && (!f.entrada || f.entrada <= $('mes').value+'-31'));
+
+function render() {
+  const mes = $('mes').value, tot = [0,0,0,0,0,0];
+  const comLanc = new Set(lancs.map(l => l.func));
+  const lista = funcs.filter(f => ativos().includes(f) || comLanc.has(f.id));
+  $('resumo').innerHTML = lista.map(f => {
+    const meus = lancs.filter(l => l.func === f.id);
+    const soma = fn => meus.filter(fn).reduce((a,l) => a + l.valor, 0);
+    const hol = meus.find(l => l.tipo === 'holerite');
+    const cred = soma(l => CREDITOS.includes(l.tipo) && !l.ja);
+    const vales = soma(l => l.tipo === 'vale');
+    const desc = soma(l => ['compras','desconto'].includes(l.tipo) && !l.ja);
+    const liq = (hol ? hol.valor : 0) + cred - soma(l => l.tipo === 'vale' && !l.ja) - desc;
+    const v = [hol ? hol.valor : 0, cred, vales, desc, liq, liq + vales];
+    v.forEach((x,i) => tot[i] += x);
+    const reg = f.registro && f.registro <= mes+'-31';
+    const aviso = !reg ? 'sem registro' : (!hol ? 'falta contracheque' : '');
+    return `<tr><td>${esc(f.nome)} <small class="aviso">${aviso}</small></td>` +
+      v.map(x => `<td class="${x < -0.004 ? 'neg' : ''}">${brl(x)}</td>`).join('') + '</tr>';
+  }).join('') + '<tr><td><b>Total</b></td>' + tot.map(x => `<td><b>${brl(x)}</b></td>`).join('') + '</tr>';
+
+  const nome = id => (funcs.find(f => f.id === id)||{}).nome || '?';
+  $('lancs').innerHTML = lancs.filter(l => l.tipo !== 'holerite').map(l =>
+    `<tr><td>${data(l.data)} ${esc(nome(l.func))}</td><td>${TIPOS[l.tipo]}${l.ja ? ' (no contracheque)' : ''}</td><td>${esc(l.obs)}</td><td>${brl(l.valor)}</td><td><button onclick="apagar('${l.id}')">apagar</button></td></tr>`).join('');
+  const sel = $('l-func').value;
+  $('l-func').innerHTML = ativos().map(f => `<option value="${f.id}">${esc(f.nome)}</option>`).join('');
+  if (ativos().some(f => f.id === sel)) $('l-func').value = sel;
+  $('f-lista').innerHTML = funcs.map(f => `<a class="nome" onclick="editar('${f.id}')">${esc(f.nome)}</a>${f.saida ? ' (saiu)' : ''}`).join(', ');
+}
+
+async function apagar(id) {
+  if (!confirm('Apagar este lançamento?')) return;
+  try { await colL.doc(id).delete(); carregar(); } catch (e) { alert(e.message); }
+}
+function editar(id) {
+  editando = id;
+  const f = funcs.find(x => x.id === id) || {};
+  ['nome','entrada','registro','saida'].forEach(k => $('f-'+k).value = f[k] || '');
+}
+$('f-novo').onclick = () => editar(null);
+$('f-salvar').onclick = async () => {
+  const f = {};
+  ['nome','entrada','registro','saida'].forEach(k => f[k] = $('f-'+k).value.trim());
+  f.nome = f.nome.toUpperCase();
+  if (!f.nome) return alert('Preencha o nome');
+  if (!editando && funcs.some(x => x.nome === f.nome)) return alert('Esse nome já está cadastrado. Clique nele para editar.');
+  try { await (editando ? colF.doc(editando) : colF.doc()).set(f); editar(null); carregar(); } catch (e) { alert(e.message); }
+};
+$('l-salvar').onclick = async () => {
+  const valor = Number($('l-valor').value), func = $('l-func').value;
+  if (!func || !(valor > 0) || !$('l-data').value) return alert('Preencha funcionário, data e valor');
+  $('l-salvar').disabled = true;
+  try {
+    await colL.add({mes:$('mes').value, func, tipo:$('l-tipo').value, data:$('l-data').value, valor, obs:$('l-obs').value.trim(), ja:$('l-ja').checked});
+    $('l-valor').value = $('l-obs').value = ''; $('l-ja').checked = false;
+    await carregar();
+  } catch (e) { alert(e.message); }
+  $('l-salvar').disabled = false;
+};
+
+// ---- Leitura do PDF da contabilidade ----
+//PARSER
+function lerPagina(itens) {
+  const no = y => itens.filter(i => Math.abs(i.y - y) <= 3).sort((a,b) => a.x - b.x);
+  const num = s => Number(s.replace(/\./g,'').replace(',','.'));
+  const cod = itens.find(i => /^0\d{5}\b/.test(i.s));
+  const rot = itens.find(i => i.s.includes('Líquido'));
+  const per = itens.map(i => i.s).join(' ').match(/\d{2}\/(\d{2})\/(\d{4})\s+a\s+\d{2}\/\d{2}\/\d{4}/);
+  if (!cod || !rot || !per) return null;
+  const nome = no(cod.y).filter(i => i.x < 340).map(i => i.s).join(' ').replace(/^\d{6}\s*/,'').replace(/\s+/g,' ').split('CPF')[0].trim();
+  // as duas vias ficam na mesma página: usa a primeira (maior y)
+  const valor = itens.filter(i => Math.abs(i.y - rot.y) <= 3 && i.x > rot.x && /^[\d.]+,\d{2}$/.test(i.s))[0];
+  return valor ? {nome, valor: num(valor.s), mes: per[2]+'-'+per[1]} : null;
+}
+//FIM
+$('pdf').onchange = async ev => {
+  const arq = ev.target.files[0];
+  if (!arq) return;
+  try {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    const doc = await pdfjsLib.getDocument({data: await arq.arrayBuffer()}).promise;
+    const lidos = [];
+    let falhas = 0;
+    for (let p = 1; p <= doc.numPages; p++) {
+      const txt = await (await doc.getPage(p)).getTextContent();
+      const itens = txt.items.filter(i => i.str.trim()).map(i => ({s:i.str.trim(), x:i.transform[4], y:i.transform[5]}))
+        .sort((a,b) => b.y - a.y || a.x - b.x);
+      const r = lerPagina(itens);
+      if (r) lidos.push(r); else falhas++;
+    }
+    if (!lidos.length) return alert('Não consegui ler nenhum contracheque nesse arquivo.');
+    const mes = lidos[0].mes;
+    if (!confirm(`${lidos.length} contracheques de ${data(mes)}, total ${brl(lidos.reduce((a,r) => a+r.valor,0))}.` +
+      (falhas ? `\n${falhas} página(s) não foram lidas.` : '') + '\nImportar?')) return;
+    $('mes').value = mes;
+    await carregar();
+    const lote = db.batch();
+    for (const r of lidos) {
+      let f = funcs.filter(x => (r.nome+' ').startsWith(x.nome+' ')).sort((a,b) => b.nome.length - a.nome.length)[0];
+      if (!f) {
+        const ref = colF.doc();
+        f = {id: ref.id, nome: r.nome};
+        lote.set(ref, {nome: r.nome, entrada:'', registro: mes+'-01', saida:''});
+      }
+      lote.set(colL.doc(`h_${mes}_${f.id}`), {mes, func:f.id, tipo:'holerite', valor:r.valor, data:''});
+    }
+    await lote.commit();
+    await carregar();
+  } catch (e) { alert('Erro na importação: ' + e.message); }
+  finally { ev.target.value = ''; }
+};
+
+$('l-tipo').innerHTML = Object.entries(TIPOS).map(([k,v]) => `<option value="${k}">${v}</option>`).join('');
+const agora = new Date();
+const ant = new Date(agora.getFullYear(), agora.getMonth() - (agora.getDate() < 10 ? 1 : 0), 1);
+$('mes').value = `${ant.getFullYear()}-${String(ant.getMonth()+1).padStart(2,'0')}`;
+$('mes').onchange = carregar;
+auth.onAuthStateChanged(u => {
+  if (!u) return location.href = 'login.html';
+  if (!ADMINS.includes((u.email||'').toLowerCase())) { alert('Sem permissão para a folha.'); return location.href = 'index.html'; }
+  $('user-email').textContent = u.email;
+  carregar();
+});
+</script>
+</body>
+</html>
