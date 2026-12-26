@@ -31,6 +31,11 @@
   <label>Importar contracheques (PDF)<input type="file" id="pdf" accept=".pdf"></label>
   <label>Importar o que foi pago (planilha)<input type="file" id="xls" accept=".xlsm,.xlsx"></label>
  </div>
+ <div class="linha" style="gap:30px">
+  <div>PAGAMENTO no começo de <span id="t-mp"></span><br><b id="t-pag" style="font-size:30px">—</b></div>
+  <div>VALE do dia 20 de <span id="t-mv"></span><br><b id="t-vale" style="font-size:30px">—</b></div>
+  <label>Filtrar por nome<input type="search" id="filtro" placeholder="digite o nome"></label>
+ </div>
  <div class="rolagem"><table>
   <thead><tr><th>Funcionário</th><th>Contracheque</th><th>Créditos</th><th>Vales</th><th>Descontos</th><th>Líquido a pagar</th><th>Saída total</th></tr></thead>
   <tbody id="resumo"></tbody>
@@ -104,10 +109,14 @@ async function carregar() {
 }
 const ativos = () => funcs.filter(f => (!f.saida || f.saida >= $('mes').value+'-01') && (!f.entrada || f.entrada <= $('mes').value+'-31'));
 
+// ignora maiúsculas e acentos na busca
+const sem = t => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();
 function render() {
   const mes = $('mes').value, tot = [0,0,0,0,0,0];
   const comLanc = new Set(lancs.map(l => l.func));
-  const lista = funcs.filter(f => comLanc.has(f.id));
+  const busca = sem($('filtro').value);
+  const lista = funcs.filter(f => comLanc.has(f.id) && sem(f.nome).includes(busca));
+  let pagar = 0;
   $('resumo').innerHTML = lista.map(f => {
     const meus = lancs.filter(l => l.func === f.id);
     const soma = fn => meus.filter(fn).reduce((a,l) => a + l.valor, 0);
@@ -120,16 +129,19 @@ function render() {
     const liq = cred - tem('vale') - soma(l => l.tipo === 'vale' && !l.ja) - desc;
     const v = [hol ? hol.valor : 0, cred, vales, desc, liq, liq + vales];
     v.forEach((x,i) => tot[i] += x);
+    if (liq > 0) pagar += liq;
     const antes = f.registro && f.registro > mes+'-31';
     const aviso = antes ? 'sem registro' : (f.registro && !hol ? 'falta contracheque' : '');
     return `<tr><td>${esc(f.nome)} <small class="aviso">${aviso}</small></td>` +
       v.map(x => `<td class="${x < -0.004 ? 'neg' : ''}">${brl(x)}</td>`).join('') + '</tr>';
   }).join('') + '<tr><td><b>Total</b></td>' + tot.map(x => `<td><b>${brl(x)}</b></td>`).join('') + '</tr>';
 
+  $('t-pag').textContent = brl(pagar); $('t-vale').textContent = brl(tot[2]);
+  $('t-mp').textContent = nomeMes(soma(mes,1)); $('t-mv').textContent = nomeMes(mes);
   const nome = id => (funcs.find(f => f.id === id)||{}).nome || '?';
   const parc = l => { if (!l.parcelas) return l.ate ? 'até ' + nomeMes(l.ate) : 'todo mês';
     const [a,m] = l.de.split('-').map(Number), [b,n] = mes.split('-').map(Number); return `parcela ${(b-a)*12+n-m+1}/${l.parcelas}`; };
-  $('lancs').innerHTML = lancs.filter(l => !['holerite','planilha'].includes(l.tipo))
+  $('lancs').innerHTML = lancs.filter(l => !['holerite','planilha'].includes(l.tipo) && sem(nome(l.func)).includes(busca))
     .sort((a,b) => nome(a.func).localeCompare(nome(b.func))).map(l =>
     `<tr><td>${esc(nome(l.func))}</td><td>${TIPOS[l.tipo]}</td><td>${l.repete ? parc(l) : 'só este mês'}</td><td>${esc(l.obs)}</td><td>${brl(l.valor)}</td><td>` +
     (l.repete ? `<button onclick="mudar('${l.id}')">mudar valor</button> <button onclick="parar('${l.id}')">parar</button>` : `<button onclick="apagar('${l.id}')">apagar</button>`) + '</td></tr>').join('');
@@ -328,6 +340,7 @@ const agora = new Date();
 const ant = new Date(agora.getFullYear(), agora.getMonth() - (agora.getDate() < 10 ? 1 : 0), 1);
 $('mes').value = `${ant.getFullYear()}-${String(ant.getMonth()+1).padStart(2,'0')}`;
 $('mes').onchange = carregar;
+$('filtro').oninput = render;
 auth.onAuthStateChanged(u => {
   if (!u) return location.href = 'login.html';
   if (!ADMINS.includes((u.email||'').toLowerCase())) { alert('Sem permissão para a folha.'); return location.href = 'index.html'; }
