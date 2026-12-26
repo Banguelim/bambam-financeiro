@@ -29,22 +29,24 @@
  <div class="linha">
   <label>Mês trabalhado<input type="month" id="mes"></label>
   <label>Importar contracheques (PDF)<input type="file" id="pdf" accept=".pdf"></label>
+  <label>Importar o que foi pago (planilha)<input type="file" id="xls" accept=".xlsm,.xlsx"></label>
  </div>
  <div class="rolagem"><table>
-  <thead><tr><th>Funcionário</th><th>Contracheque</th><th>Acréscimos</th><th>Vales</th><th>Descontos</th><th>Líquido a pagar</th><th>Saída total</th></tr></thead>
+  <thead><tr><th>Funcionário</th><th>Contracheque</th><th>Créditos</th><th>Vales</th><th>Descontos</th><th>Líquido a pagar</th><th>Saída total</th></tr></thead>
   <tbody id="resumo"></tbody>
  </table></div>
 
- <h3>Novo lançamento</h3>
+ <h3>Incluir valor (só o que NÃO está no contracheque)</h3>
  <div class="linha">
   <label>Funcionário<select id="l-func"></select></label>
   <label>Tipo<select id="l-tipo"></select></label>
-  <label>Data<input type="date" id="l-data"></label>
-  <label>Valor<input type="number" id="l-valor" step="0.01" min="0"></label>
+  <label>Valor (ou valor da parcela)<input type="number" id="l-valor" step="0.01" min="0"></label>
+  <label>Repete?<select id="l-rep"><option value="fixo">Todo mês, até eu parar</option><option value="parc">Parcelado</option><option value="um">Só neste mês</option></select></label>
+  <label>Nº de parcelas<input type="number" id="l-n" min="1" style="width:90px"></label>
   <label>Observação<input id="l-obs"></label>
-  <label><span>Já está no contracheque?</span><input type="checkbox" id="l-ja"></label>
-  <button class="btn btn-primary" id="l-salvar">Salvar lançamento</button>
+  <button class="btn btn-primary" id="l-salvar">Salvar</button>
  </div>
+ <p><button class="btn btn-secondary" id="puxar">Puxar os por fora da planilha do mês escolhido</button></p>
  <div class="rolagem"><table><tbody id="lancs"></tbody></table></div>
 
  <h3>Cadastro de funcionário</h3>
@@ -63,12 +65,13 @@
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="js/firebase-config.js"></script>
 <script src="js/auth.js"></script>
 <script>
 // Quem pode ver a folha (a mesma lista vai nas regras do Firebase)
 const ADMINS = ['pss@bambam.com','beutimar@bambam.com','braulio@bambam.com'];
-const TIPOS = {vale:'Vale / adiantamento', bonus:'Bônus', ferias:'Férias + 1/3', decimo:'13º salário',
+const TIPOS = {vale:'Vale / adiantamento', bonus:'Por fora / bônus', saude:'Plano de saúde', emprestimo:'Empréstimo', ferias:'Férias + 1/3', decimo:'13º salário',
   semreg:'Salário sem registro', credito:'Outro crédito', compras:'Compras', desconto:'Outro desconto'};
 const CREDITOS = ['bonus','ferias','decimo','semreg','credito'];
 const colF = db.collection('folha_funcionarios'), colL = db.collection('folha_lancamentos');
@@ -76,15 +79,26 @@ const $ = id => document.getElementById(id);
 const brl = v => (v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const esc = s => String(s||'').replace(/[&<>"']/g, c => '&#'+c.charCodeAt(0)+';');
 const data = s => s ? s.split('-').reverse().join('/') : '';
-let funcs = [], lancs = [], editando = null;
+let funcs = [], lancs = [], fixos = [], editando = null;
+//MES
+const soma = (mes, n) => { const [a,m] = mes.split('-').map(Number), t = a*12 + m-1 + n; return `${Math.floor(t/12)}-${String(t%12+1).padStart(2,'0')}`; };
+const vale_no_mes = (x, mes) => x.de <= mes && (!x.ate || mes <= x.ate);
+//FIMMES
+const nomeMes = m => m.split('-').reverse().join('/');
 
 async function carregar() {
   try {
     const mes = $('mes').value;
-    const [f, l] = await Promise.all([colF.get(), colL.where('mes','==',mes).get()]);
+    const [f, l] = await Promise.all([colF.get(), colL.where('mes','in',[mes,'fixo']).get()]);
     if (mes !== $('mes').value) return;
     funcs = f.docs.map(d => ({id:d.id, ...d.data()})).sort((a,b) => a.nome.localeCompare(b.nome));
-    lancs = l.docs.map(d => ({id:d.id, ...d.data()})).sort((a,b) => (a.data||'').localeCompare(b.data||''));
+    const todos = l.docs.map(d => ({id:d.id, ...d.data()}));
+    fixos = todos.filter(x => x.mes === 'fixo');
+    lancs = todos.filter(x => x.mes !== 'fixo');
+    // os que se repetem entram sozinhos (menos em mês que veio da planilha)
+    const validos = new Set(ativos().map(x => x.id));
+    lancs.push(...fixos.filter(x => vale_no_mes(x, mes) && validos.has(x.func) && !lancs.some(p => p.tipo === 'planilha' && p.func === x.func))
+      .map(x => ({...x, repete:true})));
     render();
   } catch (e) { alert('Erro ao carregar: ' + e.message); }
 }
@@ -93,29 +107,36 @@ const ativos = () => funcs.filter(f => (!f.saida || f.saida >= $('mes').value+'-
 function render() {
   const mes = $('mes').value, tot = [0,0,0,0,0,0];
   const comLanc = new Set(lancs.map(l => l.func));
-  const lista = funcs.filter(f => ativos().includes(f) || comLanc.has(f.id));
+  const lista = funcs.filter(f => comLanc.has(f.id));
   $('resumo').innerHTML = lista.map(f => {
     const meus = lancs.filter(l => l.func === f.id);
     const soma = fn => meus.filter(fn).reduce((a,l) => a + l.valor, 0);
     const hol = meus.find(l => l.tipo === 'holerite');
-    const cred = soma(l => CREDITOS.includes(l.tipo) && !l.ja);
-    const vales = soma(l => l.tipo === 'vale');
-    const desc = soma(l => ['compras','desconto'].includes(l.tipo) && !l.ja);
-    const liq = (hol ? hol.valor : 0) + cred - soma(l => l.tipo === 'vale' && !l.ja) - desc;
+    const pl = meus.filter(l => l.tipo === 'planilha');
+    const tem = k => pl.reduce((a,l) => a + l[k], 0);
+    const cred = (pl.length ? tem('cred') : (hol ? hol.valor : 0)) + soma(l => CREDITOS.includes(l.tipo) && !l.ja);
+    const vales = tem('vale') + soma(l => l.tipo === 'vale');
+    const desc = tem('desc') + soma(l => ['compras','desconto','saude','emprestimo'].includes(l.tipo) && !l.ja);
+    const liq = cred - tem('vale') - soma(l => l.tipo === 'vale' && !l.ja) - desc;
     const v = [hol ? hol.valor : 0, cred, vales, desc, liq, liq + vales];
     v.forEach((x,i) => tot[i] += x);
-    const reg = f.registro && f.registro <= mes+'-31';
-    const aviso = !reg ? 'sem registro' : (!hol ? 'falta contracheque' : '');
+    const antes = f.registro && f.registro > mes+'-31';
+    const aviso = antes ? 'sem registro' : (f.registro && !hol ? 'falta contracheque' : '');
     return `<tr><td>${esc(f.nome)} <small class="aviso">${aviso}</small></td>` +
       v.map(x => `<td class="${x < -0.004 ? 'neg' : ''}">${brl(x)}</td>`).join('') + '</tr>';
   }).join('') + '<tr><td><b>Total</b></td>' + tot.map(x => `<td><b>${brl(x)}</b></td>`).join('') + '</tr>';
 
   const nome = id => (funcs.find(f => f.id === id)||{}).nome || '?';
-  $('lancs').innerHTML = lancs.filter(l => l.tipo !== 'holerite').map(l =>
-    `<tr><td>${data(l.data)} ${esc(nome(l.func))}</td><td>${TIPOS[l.tipo]}${l.ja ? ' (no contracheque)' : ''}</td><td>${esc(l.obs)}</td><td>${brl(l.valor)}</td><td><button onclick="apagar('${l.id}')">apagar</button></td></tr>`).join('');
+  const parc = l => { if (!l.parcelas) return l.ate ? 'até ' + nomeMes(l.ate) : 'todo mês';
+    const [a,m] = l.de.split('-').map(Number), [b,n] = mes.split('-').map(Number); return `parcela ${(b-a)*12+n-m+1}/${l.parcelas}`; };
+  $('lancs').innerHTML = lancs.filter(l => !['holerite','planilha'].includes(l.tipo))
+    .sort((a,b) => nome(a.func).localeCompare(nome(b.func))).map(l =>
+    `<tr><td>${esc(nome(l.func))}</td><td>${TIPOS[l.tipo]}</td><td>${l.repete ? parc(l) : 'só este mês'}</td><td>${esc(l.obs)}</td><td>${brl(l.valor)}</td><td>` +
+    (l.repete ? `<button onclick="mudar('${l.id}')">mudar valor</button> <button onclick="parar('${l.id}')">parar</button>` : `<button onclick="apagar('${l.id}')">apagar</button>`) + '</td></tr>').join('');
   const sel = $('l-func').value;
   $('l-func').innerHTML = ativos().map(f => `<option value="${f.id}">${esc(f.nome)}</option>`).join('');
   if (ativos().some(f => f.id === sel)) $('l-func').value = sel;
+
   $('f-lista').innerHTML = funcs.map(f => `<a class="nome" onclick="editar('${f.id}')">${esc(f.nome)}</a>${f.saida ? ' (saiu)' : ''}`).join(', ');
 }
 
@@ -199,6 +220,107 @@ $('pdf').onchange = async ev => {
     await carregar();
   } catch (e) { alert('Erro na importação: ' + e.message); }
   finally { ev.target.value = ''; }
+};
+
+// ---- Planilha FOLHA_PG: o que foi realmente pago ----
+//XLS
+// [campo, rótulo, coluna na planilha, c = crédito | v = vale | d = desconto]
+const CAMPOS = [['salario','Salário','SALARIO','c'],['premio','Prêmio','PREMIO','c'],['grat','Gratificação','GRATFIÇÃO','c'],
+  ['familia','Salário família','S,FAMILIA','c'],['fora','Por fora','P. FORA','c'],['ferias','Férias','FÉRIAS','c'],['terco','1/3 férias','1/3º FÉRIAS','c'],
+  ['outros','Outros créditos','OTROS CRED','c'],['vale','Vale','VALE','v'],['compras','Compras','COMPRAS','d'],['inss','INSS','INSS','d'],['ir','IR','IR','d'],
+  ['saude','Plano de saúde','P.SAUDE','d'],['emprestimo','Empréstimo','IMPRESTIMO','d'],['debitos','Débitos','DEBTOS','d'],['faltas','Faltas (R$)',null,'d']];
+function lerPlanilha(linhas) {
+  const cab = linhas.findIndex(r => r.includes('NOME') && r.includes('TOT.CRED'));
+  if (cab < 0) return null;
+  const col = n => linhas[cab].indexOf(n), n = v => Number(v) || 0;
+  const debitos = ['COMPRAS','INSS','IR','P.SAUDE','IMPRESTIMO','DEBTOS'].map(col);
+  const cent = v => Math.round(v * 100) / 100;
+  return linhas.slice(cab+1).filter(r => r[col('NOME')] && typeof r[col('DATA')] === 'number').map(r => {
+    // número de data do Excel -> AAAA-MM-DD
+    const dt = new Date(Math.round((r[col('DATA')] - 25569) * 86400000)).toISOString().slice(0,10);
+    let [a,m,d] = dt.split('-').map(Number);
+    if (d <= 10) { m--; if (!m) { m = 12; a--; } }   // dia 5 paga o mês anterior
+    return {nome: String(r[col('NOME')]).trim().toUpperCase(), data: dt, mes: a+'-'+String(m).padStart(2,'0'),
+      det: Object.fromEntries(CAMPOS.map(c => [c[0], c[2] ? cent(n(r[col(c[2])])) : 0])), cred: cent(n(r[col('TOT.CRED')])), vale: cent(n(r[col('VALE')])), desc: cent(debitos.reduce((t,i) => t + n(r[i]), 0))};
+  }).filter(x => x.cred || x.vale || x.desc);
+}
+//FIMXLS
+const achar = nome => funcs.find(x => x.nome === nome) ||
+  funcs.find(x => x.nome.startsWith(nome+' ') || nome.startsWith(x.nome+' '));
+$('xls').onchange = async ev => {
+  const arq = ev.target.files[0];
+  if (!arq) return;
+  try {
+    const wb = XLSX.read(await arq.arrayBuffer());
+    const lidos = lerPlanilha(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header:1}));
+    if (!lidos || !lidos.length) return alert('Não encontrei os lançamentos nessa planilha.');
+    const meses = [...new Set(lidos.map(x => x.mes))].sort();
+    if (!confirm(`${lidos.length} pagamentos, de ${data(meses[0])} a ${data(meses[meses.length-1])}.\nImportar?`)) return;
+    await carregar();
+    const lote = db.batch();   // até 500 gravações por lote
+    for (const x of lidos) {
+      let f = achar(x.nome);
+      if (!f) {
+        const ref = colF.doc();
+        f = {id: ref.id, nome: x.nome};
+        funcs.push(f);
+        lote.set(ref, {nome: x.nome, entrada:'', registro:'', saida:''});
+      }
+      lote.set(colL.doc(`p_${x.data}_${f.id}`), {mes:x.mes, data:x.data, func:f.id, tipo:'planilha', cred:x.cred, vale:x.vale, desc:x.desc, valor:0, det:x.det});
+    }
+    await lote.commit();
+    $('mes').value = meses[meses.length-2] || meses[0];
+    await carregar();
+    alert('Planilha importada.');
+  } catch (e) { alert('Erro na importação: ' + e.message); await carregar(); }
+  finally { ev.target.value = ''; }
+};
+
+// ---- Puxa os "por fora" de um mês da planilha e passa a repetir ----
+$('puxar').onclick = async () => {
+  const mes = $('mes').value, pl = lancs.filter(l => l.tipo === 'planilha' && l.det);
+  const temHol = id => lancs.some(l => l.tipo === 'holerite' && l.func === id);
+  if (!pl.length || !lancs.some(l => l.tipo === 'holerite')) return alert('Escolha um mês que já tenha a planilha E os contracheques importados.');
+  if (!confirm(`Repetir a partir de ${nomeMes(soma(mes,1))} os valores por fora de ${nomeMes(mes)}?`)) return;
+  const lote = db.batch();
+  pl.sort((a,b) => b.data.localeCompare(a.data));   // o salário (mais antigo) grava por último
+  for (const l of pl) {
+    const d = l.det, f = funcs.find(x => x.id === l.func);
+    if (!f || f.saida) continue;
+    const itens = {bonus: d.fora + d.outros, saude: d.saude, desconto: d.debitos,
+      semreg: temHol(l.func) ? 0 : d.salario + d.premio + d.grat + d.familia};
+    for (const [tipo, v] of Object.entries(itens)) if (v > 0)
+      lote.set(colL.doc(`x_${l.func}_${tipo}`), {mes:'fixo', func:l.func, tipo, valor:Math.round(v*100)/100, de:soma(mes,1), ate:'', obs:'da planilha'});
+  }
+  try { await lote.commit(); $('mes').value = soma(mes,1); await carregar(); alert('Pronto. Confira a lista, pare o que não repete e inclua o que faltar.'); }
+  catch (e) { alert(e.message); }
+};
+async function parar(id) {
+  const x = fixos.find(l => l.id === id), mes = $('mes').value;
+  if (!confirm(`Parar a partir de ${nomeMes(mes)}? Os meses anteriores ficam como estão.`)) return;
+  try { await (x.de >= mes ? colL.doc(id).delete() : colL.doc(id).update({ate:soma(mes,-1)})); carregar(); } catch (e) { alert(e.message); }
+}
+async function mudar(id) {
+  const x = fixos.find(l => l.id === id), mes = $('mes').value;
+  const v = Number(String(prompt(`Novo valor a partir de ${nomeMes(mes)}:`, x.valor) || '').replace(',','.'));
+  if (!(v > 0)) return;
+  const {id:_, ...novo} = x, lote = db.batch();
+  if (x.de >= mes) lote.update(colL.doc(id), {valor:v});
+  else { lote.update(colL.doc(id), {ate:soma(mes,-1)}); lote.set(colL.doc(), {...novo, valor:v, de:mes}); }
+  try { await lote.commit(); carregar(); } catch (e) { alert(e.message); }
+}
+$('l-salvar').onclick = async () => {
+  const valor = Number($('l-valor').value), func = $('l-func').value, rep = $('l-rep').value, n = Number($('l-n').value), mes = $('mes').value;
+  if (!func || !(valor > 0)) return alert('Preencha funcionário e valor');
+  if (rep === 'parc' && !(n >= 1 && Number.isInteger(n))) return alert('Informe o número de parcelas');
+  const base = {func, tipo:$('l-tipo').value, valor, obs:$('l-obs').value.trim()};
+  $('l-salvar').disabled = true;
+  try {
+    await colL.add(rep === 'um' ? {...base, mes, data:mes+'-01'} : {...base, mes:'fixo', de:mes, ate: rep === 'parc' ? soma(mes,n-1) : '', parcelas: rep === 'parc' ? n : 0});
+    $('l-valor').value = $('l-obs').value = $('l-n').value = '';
+    await carregar();
+  } catch (e) { alert(e.message); }
+  $('l-salvar').disabled = false;
 };
 
 $('l-tipo').innerHTML = Object.entries(TIPOS).map(([k,v]) => `<option value="${k}">${v}</option>`).join('');
