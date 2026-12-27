@@ -53,7 +53,7 @@
   <div class="linha"><label>Empréstimo: valor da parcela<input type="number" step="0.01" id="e-valor"></label><label>Nº de parcelas<input type="number" id="e-n"></label>
    <label>Mês trabalhado da 1ª<input type="month" id="e-de"></label><button class="btn btn-secondary" id="e-add">Incluir empréstimo</button><div id="e-lista"></div></div>
  <details><summary><b>Preencher pela primeira vez</b></summary>
-  <div class="linha"><label>1º Contracheques (PDF)<input type="file" id="pdf" accept=".pdf"></label><label>2º Planilha<input type="file" id="xls" accept=".xlsm,.xlsx"></label></div>
+  <div class="linha"><label>1º Contracheques (PDF)<input type="file" id="pdf" accept=".pdf"></label><label>2º Planilha<input type="file" id="xls" accept=".xlsm,.xlsx"></label><button class="btn btn-secondary" id="zerar">Zerar o vale de todos os cadastros</button></div>
  </details>
  </div>
 </div>
@@ -355,17 +355,24 @@ $('xls').onchange = async ev => {
     const wb = XLSX.read(await ev.target.files[0].arrayBuffer());
     const l = lerPlanilha(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header:1}));
     await carregar();
-    // pagamento de 05/12: quem recebe o quê. De 20/12: SÓ o vale (o resto era 13º)
+    // só o pagamento de 05/12: o de 20/12 era 13º salário
     for (const x of l.filter(x => x.data === '2026-12-05')) {
       const {nome, data, vale, fora, saude, ...oficial} = x;
       const temCheque = versao(achar(nome)||{}, '9999-12').salario;
       await aplicar(nome, temCheque ? {fora, saude} : {...oficial, fora, saude});
     }
-    for (const x of l.filter(x => x.data === '2026-12-20' && x.vale)) await aplicar(x.nome, {vale:x.vale});
-    await carregar(); alert('Por fora, plano de saúde e vale preenchidos pela planilha.');
+    await carregar(); alert('Por fora e plano de saúde preenchidos pela planilha.');
   } catch (e) { alert(e.message); } finally { ev.target.value = ''; }
 };
 
+$('zerar').onclick = async () => {
+  if (!confirm('Zerar o Vale dia 20 no cadastro de TODOS os funcionários? Vales digitados na folha do mês não mudam.')) return;
+  try {
+    const lote = db.batch();
+    funcs.filter(f => f.hist).forEach(f => lote.update(colF.doc(f.id), {hist: f.hist.map(h => ({...h, vale:0}))}));
+    await lote.commit(); await carregar(); mostrar(); alert('Vale zerado.');
+  } catch (e) { alert(e.message); }
+};
 const hoje = new Date(), ref = new Date(hoje.getFullYear(), hoje.getMonth() - (hoje.getDate() < 10 ? 1 : 0), 1);
 $('mes').value = $('c-de').value = `${ref.getFullYear()}-${String(ref.getMonth()+1).padStart(2,'0')}`;
 $('mes').onchange = carregar;
