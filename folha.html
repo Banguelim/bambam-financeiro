@@ -37,7 +37,7 @@
   <label>Filtrar por nome<input type="search" id="filtro"></label>
   <label>Importar recibos de férias (PDF)<input type="file" id="fer" accept=".pdf"></label>
  </div>
- <div class="rolagem"><table><thead><tr><th>Nome</th><th>Fixo</th><th>Vale</th><th>Compras</th><th>Eventual (+ ou −)</th><th>Observação</th><th>A pagar</th></tr></thead><tbody id="corpo"></tbody></table></div>
+ <div class="rolagem"><table><thead><tr><th>Nome</th><th>Fixo</th><th>Dias no INSS</th><th>Vale</th><th>Compras</th><th>Eventual (+ ou −)</th><th>Observação</th><th>A pagar</th></tr></thead><tbody id="corpo"></tbody></table></div>
 
  </div>
  <div id="t-cad" style="display:none">
@@ -81,11 +81,11 @@ function conta(f, mes) {
   const v = versao(f,mes), m = meses[f.id] || {}, g = k => v[k] || 0;
   const parcelas = (f.emp||[]).filter(e => mes >= e.de && idx(mes)-idx(e.de) < e.n).reduce((a,e) => a+e.valor, 0);
   // nos dias de férias o salário já foi pago no recibo
-  const frac = 1 - Math.min(30, m.dias||0)/30;
+  const frac = 1 - Math.min(30, (m.dias||0) + (m.doente||0))/30;
   const desc = Math.max(0, parcelas - (m.ferParc||0));
   const fixo = cent((g('salario')+g('premio')+g('grat')-g('inss'))*frac + g('familia')+g('fora')-g('saude')-desc);
   const vale = m.vale ?? g('vale');
-  return {fixo, vale, compras: m.compras||0, eventual: m.eventual||0, obs: m.obs||'', parcelas: desc, dias: m.dias||0, ferias: m.ferias||0,
+  return {fixo, vale, compras: m.compras||0, eventual: m.eventual||0, obs: m.obs||'', parcelas: desc, doente: m.doente||0, dias: m.dias||0, ferias: m.ferias||0,
     pagar: cent(fixo - vale - (m.compras||0) + (m.eventual||0))};
 }
 async function carregar() {
@@ -109,6 +109,7 @@ function render() {
     const inp = (k,v,t) => `<input ${t||'type="number" step="0.01" style="width:100px"'} value="${esc(v||'')}" onchange="gravar('${f.id}','${k}',this.value)">`;
     const nota = c.dias ? `<br><small>férias ${c.dias} dias${c.ferias ? ' · recibo '+brl(c.ferias) : ''} <a href="#" onclick="tirarFerias('${f.id}');return false">apagar</a></small>` : '';
     return `<tr><td><a href="#" onclick="abrirCadastro('${f.id}');return false">${esc(f.nome)}</a>${nota}</td><td>${brl(c.fixo)}${c.parcelas ? '<br><small>parcela −'+brl(c.parcelas)+'</small>' : ''}</td>
+      <td>${inp('doente',c.doente,'type="number" min="0" max="30" style="width:60px"')}</td>
       <td>${inp('vale',c.vale)}</td><td>${inp('compras',c.compras)}</td><td>${inp('eventual',c.eventual)}</td>
       <td>${inp('obs',c.obs,'style="width:150px"')}</td><td class="${c.pagar<0?'neg':''}"><b>${brl(c.pagar)}</b></td></tr>`;
   }).join('');
