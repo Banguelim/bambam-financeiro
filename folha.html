@@ -56,6 +56,10 @@ const br = m => m.split('-').reverse().join('/');
 const idx = m => { const [a,b] = m.split('-').map(Number); return a*12+b-1; };
 const mesDe = i => `${Math.floor(i/12)}-${String(i%12+1).padStart(2,'0')}`;
 let funcs = [], docs = {}, aberto = '';
+const TIPOS = {ferias:'Férias', medica:'Licença médica', maternidade:'Licença maternidade'};
+const dataBr = d => d ? d.split('-').reverse().join('/') : '';
+const nomeTipo = a => TIPOS[a.tipo] || 'Afastamento';
+const afastNoMes = (f, mes) => (f.afast||[]).filter(a => a.ini <= mes+'-31' && (!a.volta || a.volta > mes+'-01'));
 
 // valores do mês: o que foi salvo aqui; se não houver, copia o mês anterior (ou o sistema antigo)
 function dados(f, mes) {
@@ -84,7 +88,7 @@ function render() {
     const d = dados(f,mes), t = total(d);
     if (d.pago) pago += t; else falta += t;
     vales += d.vale||0;
-    return `<tr><td><a href="#" onclick="abrir('${f.id}');return false">${esc(f.nome)}</a></td><td>${brl(d.vale)}</td><td><b>${brl(t)}</b></td>
+    return `<tr><td><a href="#" onclick="abrir('${f.id}');return false">${esc(f.nome)}</a>${afastNoMes(f,mes).map(a => ` <small>(${nomeTipo(a)})</small>`).join('')}</td><td>${brl(d.vale)}</td><td><b>${brl(t)}</b></td>
       <td>${d.pago ? 'Pago em '+d.pago : `<button class="btn btn-secondary" onclick="pagar('${f.id}')">Marcar pago</button>`}</td></tr>`;
   }).join('');
   $('falta').textContent = brl(falta); $('pago').textContent = brl(pago); $('vales').textContent = brl(vales);
@@ -95,7 +99,9 @@ function ficha() {
   $('ficha').style.display = f ? '' : 'none';
   if (!f) return;
   const d = dados(f,mes), trava = d.pago ? 'disabled' : '';
-  const aviso = (f.afast||[]).some(a => a.ini <= mes+'-31' && (!a.volta || a.volta > mes+'-01')) ? '<p><b>Atenção: há afastamento neste mês. Confira o salário.</b></p>' : '';
+  const doMes = afastNoMes(f,mes);
+  const aviso = doMes.length ? `<p><b>Atenção: ${doMes.map(nomeTipo).join(', ')} neste mês. Confira o salário.</b></p>` : '';
+  const afast = (f.afast||[]).map((a,i) => `<tr><td>${nomeTipo(a)}</td><td>${dataBr(a.ini)}</td><td>${a.volta ? dataBr(a.volta) : 'Em aberto'}</td><td><button class="btn btn-secondary" onclick="mudarVolta(${i})">Informar volta</button> <button class="btn btn-secondary" onclick="excluirAfast(${i})">Excluir</button></td></tr>`).join('');
   const hist = [];
   for (let i = Math.max(idx(mes), idx(INI)); i >= idx(INI); i--) {
     const m = mesDe(i); if (!noMes(f,m)) continue;
@@ -107,8 +113,13 @@ function ficha() {
      <label>Observação<input ${trava} value="${esc(d.obs)}" onchange="gravar('obs',this.value)"></label></div>
     <p><b style="font-size:24px">A pagar: ${brl(total(d))}</b></p>
     <p>${d.pago ? `<button class="btn btn-secondary" onclick="desfazer()">Desfazer pago para alterar</button>` : `<button class="btn btn-primary" onclick="pagar('${f.id}')">Marcar pago</button>`}
-     <button class="btn btn-secondary" onclick="saiu()">Saiu da empresa</button>
      <button class="btn btn-secondary" onclick="aberto='';ficha()">Fechar</button></p>
+    <div class="linha">
+     <label>Registrar<select id="oc-tipo" style="padding:8px" onchange="tipoMudou()"><option value="ferias">Férias</option><option value="medica">Licença médica</option><option value="maternidade">Licença maternidade</option><option value="saida">Saiu da empresa</option></select></label>
+     <label><span id="oc-rotulo">Início</span><input type="date" id="oc-ini"></label>
+     <label id="oc-volta-caixa">Volta ao trabalho<input type="date" id="oc-volta"></label>
+     <button class="btn btn-secondary" onclick="registrar()">Salvar</button></div>
+    ${afast ? `<h3>Férias e licenças</h3><div class="rolagem"><table><thead><tr><th>Tipo</th><th>Início</th><th>Volta</th><th></th></tr></thead><tbody>${afast}</tbody></table></div>` : ''}
     <h3>Histórico</h3><table><thead><tr><th>Mês trabalhado</th><th>Vale</th><th>Pagamento</th><th>Situação</th></tr></thead><tbody>${hist.join('')}</tbody></table>`;
 }
 function abrir(id) { aberto = id; ficha(); $('ficha').scrollIntoView(); }
@@ -125,11 +136,36 @@ function pagar(id) {
   if (confirm(`Marcar ${f.nome} como pago: ${brl(t)}?`)) salvar(id, {pago: new Date().toLocaleDateString('pt-BR')});
 }
 function desfazer() { if (confirm('Desfazer o pagamento marcado?')) salvar(aberto, {pago:''}); }
-async function saiu() {
-  const d = prompt('Data de saída (DD/MM/AAAA):');
-  const m = d && d.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-  if (!m) return d && alert('Data inválida');
-  try { await colF.doc(aberto).update({saida:`${m[3]}-${m[2]}-${m[1]}`}); await carregar(); } catch (e) { alert(e.message); }
+function tipoMudou() {
+  const saida = $('oc-tipo').value === 'saida';
+  $('oc-rotulo').textContent = saida ? 'Data de saída' : 'Início';
+  $('oc-volta-caixa').style.display = saida ? 'none' : '';
+}
+async function atualizarFunc(mudanca) {
+  try { await colF.doc(aberto).update(mudanca); await carregar(); } catch (e) { alert('Não salvou: ' + e.message); }
+}
+function registrar() {
+  const f = funcs.find(x => x.id === aberto), tipo = $('oc-tipo').value, ini = $('oc-ini').value, volta = $('oc-volta').value;
+  if (!ini) return alert('Informe a data');
+  if (tipo === 'saida') {
+    if (confirm(`Registrar a saída de ${f.nome} em ${dataBr(ini)}?`)) atualizarFunc({saida: ini});
+    return;
+  }
+  if (volta && volta <= ini) return alert('A volta deve ser depois do início');
+  atualizarFunc({afast: [...(f.afast||[]), {tipo, ini, volta}]});
+}
+function mudarVolta(i) {
+  const lista = [...funcs.find(x => x.id === aberto).afast];
+  const d = prompt('Data da volta ao trabalho (DD/MM/AAAA):');
+  if (!d) return;
+  const m = d.match(/^(\d{2})\/(\d{2})\/(\d{4})$/), volta = m && `${m[3]}-${m[2]}-${m[1]}`;
+  if (!volta || volta <= lista[i].ini) return alert('Data inválida');
+  lista[i] = {...lista[i], volta};
+  atualizarFunc({afast: lista});
+}
+function excluirAfast(i) {
+  const lista = funcs.find(x => x.id === aberto).afast;
+  if (confirm('Excluir este registro?')) atualizarFunc({afast: lista.filter((_,j) => j !== i)});
 }
 $('novo').onclick = async () => {
   const nome = (prompt('Nome completo do funcionário:')||'').trim().toUpperCase();
