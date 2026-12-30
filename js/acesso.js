@@ -62,9 +62,20 @@ function incluirLinkFolha(email) {
   nav.insertBefore(a, nav.querySelector('a[href^="http"]'));
 }
 
+function incluirLinkPagar(email) {
+  if (!podeAcessar(email, 'contas-pagar')) return;
+  const nav = document.querySelector('.topbar .nav');
+  if (!nav || nav.querySelector('a[href="contas-pagar.html"]')) return;
+  const a = document.createElement('a');
+  a.href = 'contas-pagar.html';
+  a.textContent = 'A Pagar';
+  nav.insertBefore(a, nav.querySelector('a[href^="http"]'));
+}
+
 // Esconde do menu (topbar) os links que o usuário não pode acessar
 function ajustarMenuPorPermissao(email) {
   incluirLinkFolha(email);
+  incluirLinkPagar(email);
   const perms = PERMISSOES[String(email || '').toLowerCase()];
   if (!perms || perms === 'todas') return;
   const links = document.querySelectorAll('.topbar .nav a');
