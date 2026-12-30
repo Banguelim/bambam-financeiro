@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BAMBAM · Importar contas</title><link rel="stylesheet" href="css/base.css"></head>
+<body><div class="wrap"><h1>Importar contas a pagar</h1>
+<p>Entre como: <span id="user-email">—</span></p>
+<p>Escolha o arquivo <b>dados-pagar.json</b> do seu computador.</p>
+<input type="file" id="arq" accept=".json" disabled><p id="msg"></p><p><a href="contas-pagar.html">Ir para Contas a Pagar</a></p></div>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+<script src="js/firebase-config.js"></script><script src="js/auth.js"></script>
+<script>
+const msg=t=>document.getElementById('msg').textContent=t;
+auth.onAuthStateChanged(u=>{if(!u)return location.href='login.html';document.getElementById('user-email').textContent=u.email;document.getElementById('arq').disabled=false});
+document.getElementById('arq').onchange=async e=>{
+  try{
+    const d=JSON.parse(await e.target.files[0].text()),V=db.collection('vendas_dados'),op=V.doc('op');
+    if(!confirm(`Importar ${d.contas.length} contas?`))return;
+    const tudo=[...d.contas.map(({id,...x})=>[op.collection('contas_pagar').doc(id),x]),...d.fixas.map(({id,...x})=>[op.collection('contas_fixas').doc(id),x])];
+    // não sobrescreve o que já foi importado e talvez alterado
+    const ja=new Set();
+    for(const n of ['contas_pagar','contas_fixas'])(await op.collection(n).get()).docs.forEach(s=>ja.add(s.ref.path));
+    const novos=tudo.filter(([r])=>!ja.has(r.path));
+    for(let i=0;i<novos.length;i+=400){const b=db.batch();novos.slice(i,i+400).forEach(([r,x])=>b.set(r,x));await b.commit();msg(`Gravando ${Math.min(i+400,novos.length)} de ${novos.length}...`)}
+    const u=k=>[...new Set(d.contas.map(c=>c[k]).filter(Boolean))],A=firebase.firestore.FieldValue.arrayUnion;
+    await V.doc('meta').collection('pagar').doc('listas').set({fornecedores:A(...u('fornecedor')),grupos:A(...u('grupo')),empresas:A('BAMBAM','NICE BABY','BABY BILI','SEGNICE','PAULO SERGIO','BANGUELIM')},{merge:true});
+    msg(`Pronto: ${novos.length} registros novos gravados.`);
+  }catch(x){msg('Erro: '+x.message)}
+};
+</script></body></html>
