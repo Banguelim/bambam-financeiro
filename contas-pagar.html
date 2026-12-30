@@ -102,7 +102,7 @@ async function comissoes(){
   const m=soma(MES,-1);
   const s=await BASE.doc('op').collection('contas_receber').where('data_pagamento','>=',m+'-01').where('data_pagamento','<=',m+'-31').get();
   const t={};s.docs.forEach(d=>{const p=d.data(),v=p.vendedor||'SERGIO';t[v]=(t[v]||0)+(Number(p.valor)||0)});
-  Object.entries(t).forEach(([v,total])=>calc.push({id:`com_${m}_${v.replace(/\//g,'-')}`,tipo:'Comissão',fornecedor:v,descricao:`10% de ${brl(total)} recebidos em ${br(m)}`,valor:Math.round(total*COMISSAO*100)/100,vencimento:diaDe(MES,DIA_COMISSAO)}));
+  Object.entries(t).forEach(([v,total])=>calc.push(['SERGIO','PAULO SERGIO'].includes(v.trim().toUpperCase())?{id:`semcom_${m}_${v}`,tipo:'Comissão',fornecedor:v,descricao:`SEM COMISSÃO · ${brl(total)} recebidos em ${br(m)}`,valor:0,vencimento:diaDe(MES,DIA_COMISSAO),info:true}:{id:`com_${m}_${v.replace(/\//g,'-')}`,tipo:'Comissão',fornecedor:v,descricao:`10% de ${brl(total)} recebidos em ${br(m)}`,valor:Math.round(total*COMISSAO*100)/100,vencimento:diaDe(MES,DIA_COMISSAO)}));
 }
 
 async function gerarFixas(){
@@ -137,7 +137,7 @@ function render(){
   const l=contas.filter(c=>!$('ftipo').value||c.tipo===$('ftipo').value).sort((a,b)=>String(a.vencimento).localeCompare(b.vencimento));
   const t=f=>brl(l.filter(f).reduce((s,c)=>s+(+c.valor||0),0));
   $('totais').innerHTML=pago?`Pago no mês: <b>${t(()=>true)}</b>`:`Vencidas: <b>${t(c=>c.vencimento<HOJE)}</b> · Próximos 7 dias: <b>${t(c=>c.vencimento>=HOJE&&c.vencimento<=lim)}</b> · Total pendente: <b>${t(()=>true)}</b>`;
-  $('corpo').innerHTML=l.map(c=>`<tr class="${pago?'':c.vencimento<HOJE?'venc':c.vencimento<=lim?'perto':''}"><td>${br(c.vencimento)}</td><td>${c.tipo}</td><td>${esc(c.fornecedor)}</td><td>${esc(c.descricao)}</td><td>${esc(c.empresa)}</td><td>${brl(+c.valor)}</td><td>${c.link?`<a href="${c.link}">Ver na Folha</a>`:`<button class="btn btn-secondary" data-id="${esc(c.id)}">${pago?'Editar':'Pagar / editar'}</button>`}</td></tr>`).join('')||'<tr><td colspan="7">Nenhuma conta</td></tr>';
+  $('corpo').innerHTML=l.map(c=>`<tr class="${pago||c.info?'':c.vencimento<HOJE?'venc':c.vencimento<=lim?'perto':''}"><td>${br(c.vencimento)}</td><td>${c.tipo}</td><td>${esc(c.fornecedor)}</td><td>${esc(c.descricao)}</td><td>${esc(c.empresa)}</td><td>${brl(+c.valor)}</td><td>${c.info?'Só registro':c.link?`<a href="${c.link}">Ver na Folha</a>`:`<button class="btn btn-secondary" data-id="${esc(c.id)}">${pago?'Editar':'Pagar / editar'}</button>`}</td></tr>`).join('')||'<tr><td colspan="7">Nenhuma conta</td></tr>';
 }
 
 function selects(){
