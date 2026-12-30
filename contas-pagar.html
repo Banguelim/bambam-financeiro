@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BAMBAM · Contas a Pagar</title>
+<link rel="stylesheet" href="css/base.css"><link rel="stylesheet" href="css/forms.css">
+<style>
+.lin{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px}
+.lin label{display:flex;flex-direction:column;gap:4px;font-size:11px;color:var(--text-secondary)}
+.lin input,.lin select{padding:8px}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:8px;border-bottom:1px dashed var(--border);text-align:left}
+tr.venc td{color:var(--text-danger)}tr.perto td{color:var(--warning)}.rol{overflow-x:auto}
+</style>
+</head>
+<body>
+<div class="topbar"><span class="logo">BAMBAM <b>BABY</b></span>
+<nav class="nav"><a href="index.html">Painel</a><a href="pedido.html">Pedidos</a><a href="pedido-novo.html">Pedido Novo</a><a href="vendas-cadastros.html">Clientes</a><a href="contas-receber.html">Financeiro</a><a href="https://banguelim.github.io/bambam-producao/index.html">Produção ↗</a></nav>
+<div class="user"><span id="user-email">—</span><button class="logout" onclick="logout()">sair</button></div></div>
+<div class="wrap">
+<h1>Contas a Pagar</h1>
+<p id="totais"></p>
+<div class="lin">
+<label>Mostrar<select id="ver"><option value="aberto">Pendentes</option><option value="pago">Pagas</option></select></label>
+<label>Tipo<select id="ftipo"><option value="">Todos</option><option>Comissão</option><option>Notinha</option><option>Folha</option><option>Fixa</option><option>Avulsa</option></select></label>
+<label id="cx-mes" style="display:none">Pagas em<input type="month" id="mes"></label>
+<button class="btn btn-primary" id="nova">+ Nova conta</button>
+</div>
+<div id="form" style="display:none">
+<div class="lin">
+<label>Tipo<select id="tipo"><option>Avulsa</option><option>Fixa</option><option>Notinha</option><option>Comissão</option></select></label>
+<label>Fornecedor<input id="fornecedor" list="l-forn"></label>
+<label>Produto ou serviço<input id="descricao"></label>
+<label>Grupo<input id="grupo" list="l-grupo"></label>
+<label>Empresa da conta<select id="empresa"></select></label>
+<label>Quem pagou<select id="pagou"></select></label>
+<label>Como pagou<select id="forma"><option value=""></option><option>Pix</option><option>Boleto</option><option>Dinheiro</option><option>Cartão</option><option>Transferência</option></select></label>
+<label>Valor<input id="valor" type="number" step="0.01"></label>
+<label>Vencimento<input id="vencimento" type="date"></label>
+<label>Data de pagamento<input id="data_pagamento" type="date"></label>
+<label id="cx-parc">Parcelas<input id="parcelas" type="number" min="1" value="1"></label>
+</div>
+<div class="lin"><button class="btn btn-primary" id="salvar">Salvar</button><button class="btn btn-secondary" id="fechar">Fechar</button><button class="btn btn-secondary" id="excluir">Excluir</button><button class="btn btn-secondary" id="parar">Parar de repetir</button></div>
+</div>
+<datalist id="l-forn"></datalist><datalist id="l-grupo"></datalist>
+<div class="rol"><table><thead><tr><th>Vencimento</th><th>Tipo</th><th>Fornecedor</th><th>Produto / serviço</th><th>Empresa</th><th>Valor</th><th></th></tr></thead><tbody id="corpo"></tbody></table></div>
+</div>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+<script src="js/firebase-config.js"></script><script src="js/acesso.js"></script><script src="js/auth.js"></script>
+<script>
+const BASE=db.collection('vendas_dados'), PAG=BASE.doc('op').collection('contas_pagar'), FIX=BASE.doc('op').collection('contas_fixas'), LISTAS=BASE.doc('meta').collection('pagar').doc('listas');
+const COMISSAO=0.10, DIA_COMISSAO=10, DIA_VALE=20, INI='2026-11';
+const CAMPOS=['tipo','fornecedor','descricao','grupo','empresa','pagou','forma','valor','vencimento','data_pagamento'];
+const $=id=>document.getElementById(id);
+const brl=v=>(v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const esc=s=>String(s||'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const br=d=>d.split('-').reverse().join('/');
+const soma=(m,n)=>{const[a,b]=m.split('-').map(Number);return iso(new Date(a,b-1+n,1)).slice(0,7)};
+const diaDe=(m,d)=>{const[a,b]=m.split('-').map(Number);return `${m}-${String(Math.min(d,new Date(a,b,0).getDate())).padStart(2,'0')}`};
+const HOJE=iso(new Date()), MES=HOJE.slice(0,7);
+let contas=[], calc=[], editando=null, empresas=['BAMBAM','NICE BABY','BABY BILI','SEGNICE','PAULO SERGIO'];
+
+// 5º dia útil: sábado conta; domingo e feriado nacional não
+function quintoUtil(m){
+  const a=+m.slice(0,4);
+  const g=a%19,c=Math.floor(a/100),k=a%100,h=(19*g+c-Math.floor(c/4)-Math.floor((c-Math.floor((c+8)/25)+1)/3)+15)%30,l=(32+2*(c%4)+2*Math.floor(k/4)-h-k%4)%7,n=Math.floor((g+11*h+22*l)/451);
+  const sexta=iso(new Date(a,Math.floor((h+l-7*n+114)/31)-1,(h+l-7*n+114)%31+1-2));
+  const fer=['01-01','04-21','05-01','09-07','10-12','11-02','11-15','11-20','12-25'];
+  for(let d=1,q=0;;d++){const x=diaDe(m,d);if(new Date(x+'T12:00').getDay()&&!fer.includes(x.slice(5))&&x!==sexta&&++q===5)return x}
+}
+
+// mesma conta da tela Folha
+async function folha(){
+  const [f,l]=await Promise.all([db.collection('folha_funcionarios').get(),db.collection('folha_lancamentos').get()]);
+  const docs={};l.docs.forEach(d=>docs[d.id]=d.data());
+  const funcs=f.docs.map(d=>({id:d.id,...d.data()}));
+  for(let m=INI;m<=MES;m=soma(m,1)){
+    let sal=0,vale=0;
+    funcs.filter(x=>(!x.saida||x.saida>=m+'-01')&&(!x.entrada||x.entrada<=m+'-31')).forEach(x=>{
+      let d=docs[`p_${m}_${x.id}`];
+      if(!d){
+        const hist=[...(x.hist||[])].sort((a,b)=>a.de.localeCompare(b.de));
+        const antigo=hist.filter(h=>h.de<=INI).pop()||hist[0]||{};
+        let base=antigo;
+        for(let i=soma(m,-1);i>=INI;i=soma(i,-1)){if(docs[`p_${i}_${x.id}`]){base=docs[`p_${i}_${x.id}`];break}}
+        const mv=docs[`m_${m}_${x.id}`]||{};
+        const n=e=>{const[a,b]=m.split('-'),[c,z]=e.de.split('-');return (a-c)*12+(b-z)};
+        d={...base,emprestimo:(x.emp||[]).filter(e=>m>=e.de&&n(e)<e.n).reduce((s,e)=>s+e.valor,0),vale:mv.vale??(m===INI?antigo.vale||0:0),compras:mv.compras||0,eventual:mv.eventual||0,pago:''};
+      }
+      vale+=d.vale||0;
+      if(!d.pago) sal+=['salario','premio','grat','familia','fora','eventual'].reduce((s,k)=>s+(d[k]||0),0)-['inss','saude','emprestimo','vale','compras'].reduce((s,k)=>s+(d[k]||0),0);
+    });
+    if(sal>0.005) calc.push({id:'sal_'+m,tipo:'Folha',fornecedor:'Salários',descricao:'Mês '+br(m),valor:sal,vencimento:quintoUtil(soma(m,1)),link:'folha.html'});
+    if(vale>0) calc.push({id:'vale_'+m,tipo:'Folha',fornecedor:'Vales',descricao:'Mês '+br(m),valor:vale,vencimento:diaDe(m,DIA_VALE)});
+  }
+}
+
+// 10% das parcelas recebidas no mês anterior, por vendedor
+async function comissoes(){
+  const m=soma(MES,-1);
+  const s=await BASE.doc('op').collection('contas_receber').where('data_pagamento','>=',m+'-01').where('data_pagamento','<=',m+'-31').get();
+  const t={};s.docs.forEach(d=>{const p=d.data(),v=p.vendedor||'SERGIO';t[v]=(t[v]||0)+(Number(p.valor)||0)});
+  Object.entries(t).forEach(([v,total])=>calc.push({id:`com_${m}_${v.replace(/\//g,'-')}`,tipo:'Comissão',fornecedor:v,descricao:`10% de ${brl(total)} recebidos em ${br(m)}`,valor:Math.round(total*COMISSAO*100)/100,vencimento:diaDe(MES,DIA_COMISSAO)}));
+}
+
+async function gerarFixas(){
+  const s=await FIX.where('ativa','==',true).get();
+  for(const f of s.docs){
+    const x=f.data();let m=x.ultimo;
+    while(m<MES){
+      m=soma(m,1);
+      await PAG.doc(`fix_${f.id}_${m}`).set({...x.base,vencimento:diaDe(m,x.dia),status:'aberto',fixa:f.id});
+      await f.ref.update({ultimo:m});
+    }
+  }
+}
+
+async function carregar(){
+  const pago=$('ver').value==='pago';
+  $('cx-mes').style.display=pago?'':'none';
+  calc=[];
+  const q=pago?PAG.where('data_pagamento','>=',$('mes').value+'-01').where('data_pagamento','<=',$('mes').value+'-31'):PAG.where('status','==','aberto');
+  contas=(await q.get()).docs.map(d=>({id:d.id,...d.data()}));
+  if(!pago){
+    await Promise.all([folha(),comissoes()]);
+    // tira as calculadas que já foram pagas, lançadas ou excluídas
+    const ja=await Promise.all(calc.map(c=>PAG.doc(c.id).get()));
+    contas.push(...calc.filter((c,i)=>!ja[i].exists));
+  }
+  render();
+}
+
+function render(){
+  const pago=$('ver').value==='pago', lim=iso(new Date(Date.now()+7*864e5));
+  const l=contas.filter(c=>!$('ftipo').value||c.tipo===$('ftipo').value).sort((a,b)=>String(a.vencimento).localeCompare(b.vencimento));
+  const t=f=>brl(l.filter(f).reduce((s,c)=>s+(+c.valor||0),0));
+  $('totais').innerHTML=pago?`Pago no mês: <b>${t(()=>true)}</b>`:`Vencidas: <b>${t(c=>c.vencimento<HOJE)}</b> · Próximos 7 dias: <b>${t(c=>c.vencimento>=HOJE&&c.vencimento<=lim)}</b> · Total pendente: <b>${t(()=>true)}</b>`;
+  $('corpo').innerHTML=l.map(c=>`<tr class="${pago?'':c.vencimento<HOJE?'venc':c.vencimento<=lim?'perto':''}"><td>${br(c.vencimento)}</td><td>${c.tipo}</td><td>${esc(c.fornecedor)}</td><td>${esc(c.descricao)}</td><td>${esc(c.empresa)}</td><td>${brl(+c.valor)}</td><td>${c.link?`<a href="${c.link}">Ver na Folha</a>`:`<button class="btn btn-secondary" data-id="${esc(c.id)}">${pago?'Editar':'Pagar / editar'}</button>`}</td></tr>`).join('')||'<tr><td colspan="7">Nenhuma conta</td></tr>';
+}
+
+function selects(){
+  ['empresa','pagou'].forEach(id=>{const v=$(id).value;$(id).innerHTML='<option value=""></option>'+empresas.map(e=>`<option>${esc(e)}</option>`).join('')+'<option value="+">+ criar outro</option>';$(id).value=v});
+}
+['empresa','pagou'].forEach(id=>$(id).onchange=async()=>{
+  if($(id).value!=='+')return;
+  const n=(prompt('Nome:')||'').trim().toUpperCase();
+  if(n&&!empresas.includes(n)){empresas.push(n);await LISTAS.set({empresas},{merge:true})}
+  selects();$(id).value=n;
+});
+
+function abrir(c){
+  editando=c;
+  CAMPOS.forEach(k=>$(k).value=c?c[k]??'':'');
+  if(!c)$('tipo').value='Avulsa';
+  if(c&&c.tipo==='Folha'&&!c.data_pagamento){$('tipo').add(new Option('Folha'));$('tipo').value='Folha'}
+  $('parcelas').value=1;$('cx-parc').style.display=c?'none':'';
+  $('excluir').style.display=c?'':'none';$('parar').style.display=c&&c.fixa?'':'none';
+  $('form').style.display='';$('form').scrollIntoView();
+}
+const fechar=()=>$('form').style.display='none';
+
+$('salvar').onclick=async()=>{
+  const c={};CAMPOS.forEach(k=>c[k]=$(k).value.trim());c.valor=Number(c.valor)||0;
+  if(!c.fornecedor||!c.vencimento||!c.valor)return alert('Preencha fornecedor, valor e vencimento');
+  if(c.data_pagamento&&(!c.empresa||!c.pagou||!c.forma))return alert('Para marcar como paga, informe empresa, quem pagou e como pagou');
+  c.status=c.data_pagamento?'pago':'aberto';
+  try{
+    if(editando) await PAG.doc(editando.id).set({...c,...(editando.fixa?{fixa:editando.fixa}:{})});
+    else if(c.tipo==='Fixa'){
+      const ref=FIX.doc(), m=c.vencimento.slice(0,7), dia=+c.vencimento.slice(8);
+      await PAG.doc(`fix_${ref.id}_${m}`).set({...c,fixa:ref.id});
+      await ref.set({ativa:true,dia,ultimo:m,base:{...c,data_pagamento:'',pagou:'',forma:''}});
+      await gerarFixas();
+    } else {
+      const n=+$('parcelas').value||1, cada=Math.floor(c.valor/n*100)/100, d=+c.vencimento.slice(8);
+      for(let i=0;i<n;i++) await PAG.add({...c,valor:i===n-1?Math.round((c.valor-cada*(n-1))*100)/100:cada,vencimento:diaDe(soma(c.vencimento.slice(0,7),i),d),descricao:c.descricao+(n>1?` (${i+1}/${n})`:''),...(i?{data_pagamento:'',status:'aberto'}:{})});
+    }
+    const novo={};if(c.fornecedor)novo.fornecedores=firebase.firestore.FieldValue.arrayUnion(c.fornecedor);if(c.grupo)novo.grupos=firebase.firestore.FieldValue.arrayUnion(c.grupo);
+    await LISTAS.set(novo,{merge:true});
+    fechar();await listas();await carregar();
+  }catch(e){alert('Não salvou: '+e.message)}
+};
+$('excluir').onclick=async()=>{if(confirm('Excluir esta conta?')){await PAG.doc(editando.id).set({status:'excluida'});fechar();carregar()}};
+$('parar').onclick=async()=>{if(confirm('Não criar mais nos próximos meses?')){await FIX.doc(editando.fixa).update({ativa:false});fechar()}};
+$('nova').onclick=()=>abrir(null);$('fechar').onclick=fechar;
+$('corpo').onclick=e=>{const id=e.target.dataset.id;if(id)abrir(contas.find(c=>c.id===id))};
+$('ver').onchange=$('mes').onchange=()=>carregar().catch(e=>alert(e.message));$('ftipo').onchange=render;
+
+async function listas(){
+  const x=(await LISTAS.get()).data()||{};
+  if(x.empresas)empresas=x.empresas;
+  const op=a=>a.map(v=>`<option value="${esc(v)}">`).join('');
+  $('l-forn').innerHTML=op(x.fornecedores||[]);
+  $('l-grupo').innerHTML=op([...new Set(['Matéria-prima','Embalagem','Manutenção','Impostos','Água, luz e internet','Aluguel',...(x.grupos||[])])]);
+  selects();
+}
+$('mes').value=MES;
+protegerRota().then(async()=>{try{await listas();await gerarFixas();await carregar()}catch(e){alert('Erro ao carregar: '+e.message)}});
+</script>
+</body>
+</html>
