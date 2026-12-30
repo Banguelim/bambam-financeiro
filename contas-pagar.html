@@ -60,7 +60,7 @@ const br=d=>d.split('-').reverse().join('/');
 const soma=(m,n)=>{const[a,b]=m.split('-').map(Number);return iso(new Date(a,b-1+n,1)).slice(0,7)};
 const diaDe=(m,d)=>{const[a,b]=m.split('-').map(Number);return `${m}-${String(Math.min(d,new Date(a,b,0).getDate())).padStart(2,'0')}`};
 const HOJE=iso(new Date()), MES=HOJE.slice(0,7);
-let contas=[], calc=[], editando=null, empresas=['BAMBAM','NICE BABY','BABY BILI','SEGNICE','PAULO SERGIO'];
+let contas=[], calc=[], editando=null, empresas=['BAMBAM','NICE BABY','BABY BILI','SEGNICE','PAULO SERGIO','BANGUELIM'];
 
 // 5º dia útil: sábado conta; domingo e feriado nacional não
 function quintoUtil(m){
