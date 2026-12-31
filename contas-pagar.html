@@ -6,9 +6,9 @@
 <link rel="stylesheet" href="css/base.css"><link rel="stylesheet" href="css/forms.css">
 <style>
 .lin{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px}
-.lin label{display:flex;flex-direction:column;gap:4px;font-size:11px;color:var(--text-secondary)}
+.lin label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--text-secondary)}
 .lin input,.lin select{padding:8px}
-table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:8px;border-bottom:1px dashed var(--border);text-align:left}
+table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:8px;border-bottom:1px dashed var(--border);text-align:left}
 tr.venc td{color:var(--text-danger)}tr.perto td{color:var(--warning)}.rol{overflow-x:auto}
 </style>
 </head>
@@ -18,11 +18,16 @@ tr.venc td{color:var(--text-danger)}tr.perto td{color:var(--warning)}.rol{overfl
 <div class="user"><span id="user-email">—</span><button class="logout" onclick="logout()">sair</button></div></div>
 <div class="wrap">
 <h1>Contas a Pagar</h1>
-<p id="totais"></p>
+<p id="totais" style="font-size:22px"></p>
 <div class="lin">
-<label>Mostrar<select id="ver"><option value="aberto">Pendentes</option><option value="pago">Pagas</option></select></label>
+<label>Mostrar<select id="ver"><option value="aberto">Pendentes</option><option value="pago">Pagas</option><option value="todas">Todas</option></select></label>
+<label>Período por<select id="campo"><option value="vencimento">Vencimento</option><option value="data_pagamento">Pagamento</option></select></label>
+<label>De<input type="date" id="de"></label><label>Até<input type="date" id="ate"></label>
 <label>Tipo<select id="ftipo"><option value="">Todos</option><option>Comissão</option><option>Notinha</option><option>Folha</option><option>Fixa</option><option>Avulsa</option></select></label>
-<label id="cx-mes" style="display:none">Pagas em<input type="month" id="mes"></label>
+<label>Grupo<select id="fgrupo"></select></label>
+<label>Fornecedor<select id="fforn"></select></label>
+<label>Empresa<select id="femp"></select></label>
+<button class="btn btn-secondary" id="limpar">Limpar filtros</button>
 <button class="btn btn-primary" id="nova">+ Nova conta</button>
 </div>
 <div id="form" style="display:none">
@@ -42,7 +47,7 @@ tr.venc td{color:var(--text-danger)}tr.perto td{color:var(--warning)}.rol{overfl
 <div class="lin"><button class="btn btn-primary" id="salvar">Salvar</button><button class="btn btn-secondary" id="fechar">Fechar</button><button class="btn btn-secondary" id="excluir">Excluir</button><button class="btn btn-secondary" id="parar">Parar de repetir</button></div>
 </div>
 <datalist id="l-forn"></datalist><datalist id="l-grupo"></datalist>
-<div class="rol"><table><thead><tr><th>Vencimento</th><th>Tipo</th><th>Fornecedor</th><th>Produto / serviço</th><th>Empresa</th><th>Valor</th><th></th></tr></thead><tbody id="corpo"></tbody></table></div>
+<div class="rol"><table><thead><tr><th>Vencimento</th><th>Tipo</th><th>Fornecedor</th><th>Produto / serviço</th><th>Empresa</th><th>Valor</th><th>Pago em</th><th></th></tr></thead><tbody id="corpo"></tbody></table></div>
 </div>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
@@ -118,26 +123,35 @@ async function gerarFixas(){
 }
 
 async function carregar(){
-  const pago=$('ver').value==='pago';
-  $('cx-mes').style.display=pago?'':'none';
+  const ver=$('ver').value, campo=$('campo').value, de=$('de').value, ate=$('ate').value;
   calc=[];
-  const q=pago?PAG.where('data_pagamento','>=',$('mes').value+'-01').where('data_pagamento','<=',$('mes').value+'-31'):PAG.where('status','==','aberto');
-  contas=(await q.get()).docs.map(d=>({id:d.id,...d.data()}));
-  if(!pago){
+  let q=PAG;
+  if(ver==='aberto') q=PAG.where('status','==','aberto');
+  else { if(de) q=q.where(campo,'>=',de); if(ate) q=q.where(campo,'<=',ate); }
+  contas=(await q.get()).docs.map(d=>({id:d.id,...d.data()})).filter(c=>c.status!=='excluida'&&(ver==='todas'||c.status===ver));
+  if(ver!=='pago'){
     await Promise.all([folha(),comissoes()]);
-    // tira as calculadas que já foram pagas, lançadas ou excluídas
     const ja=await Promise.all(calc.map(c=>PAG.doc(c.id).get()));
     contas.push(...calc.filter((c,i)=>!ja[i].exists));
   }
-  render();
+  opcoes();render();
+}
+
+// listas dos filtros, conforme o que foi carregado
+function opcoes(){
+  [['fgrupo','grupo'],['fforn','fornecedor'],['femp','empresa']].forEach(([id,k])=>{
+    const v=$(id).value, o=[...new Set(contas.map(c=>c[k]).filter(Boolean).concat(v||[]))].sort((a,b)=>a.localeCompare(b));
+    $(id).innerHTML='<option value="">Todos</option>'+o.map(x=>`<option>${esc(x)}</option>`).join('');$(id).value=v;
+  });
 }
 
 function render(){
-  const pago=$('ver').value==='pago', lim=iso(new Date(Date.now()+7*864e5));
-  const l=contas.filter(c=>!$('ftipo').value||c.tipo===$('ftipo').value).sort((a,b)=>String(a.vencimento).localeCompare(b.vencimento));
-  const t=f=>brl(l.filter(f).reduce((s,c)=>s+(+c.valor||0),0));
-  $('totais').innerHTML=pago?`Pago no mês: <b>${t(()=>true)}</b>`:`Vencidas: <b>${t(c=>c.vencimento<HOJE)}</b> · Próximos 7 dias: <b>${t(c=>c.vencimento>=HOJE&&c.vencimento<=lim)}</b> · Total pendente: <b>${t(()=>true)}</b>`;
-  $('corpo').innerHTML=l.map(c=>`<tr class="${pago||c.info?'':c.vencimento<HOJE?'venc':c.vencimento<=lim?'perto':''}"><td>${br(c.vencimento)}</td><td>${c.tipo}</td><td>${esc(c.fornecedor)}</td><td>${esc(c.descricao)}</td><td>${esc(c.empresa)}</td><td>${brl(+c.valor)}</td><td>${c.info?'Só registro':c.link?`<a href="${c.link}">Ver na Folha</a>`:`<button class="btn btn-secondary" data-id="${esc(c.id)}">${pago?'Editar':'Pagar / editar'}</button>`}</td></tr>`).join('')||'<tr><td colspan="7">Nenhuma conta</td></tr>';
+  const campo=$('campo').value, de=$('de').value, ate=$('ate').value, lim=iso(new Date(Date.now()+7*864e5));
+  const l=contas.filter(c=>[['ftipo','tipo'],['fgrupo','grupo'],['fforn','fornecedor'],['femp','empresa']].every(([id,k])=>!$(id).value||c[k]===$(id).value)
+    &&(!de||(c[campo]||'')>=de)&&(!ate||(!!c[campo]&&c[campo]<=ate))).sort((a,b)=>String(a.vencimento).localeCompare(b.vencimento));
+  const t=f=>brl(l.filter(f).reduce((s,c)=>s+(+c.valor||0),0)), ab=c=>c.status!=='pago';
+  $('totais').innerHTML=`Pago: <b>${t(c=>!ab(c))}</b> · Pendente: <b>${t(ab)}</b> · Vencido: <b>${t(c=>ab(c)&&c.vencimento<HOJE)}</b> · Próximos 7 dias: <b>${t(c=>ab(c)&&c.vencimento>=HOJE&&c.vencimento<=lim)}</b> · ${l.length} contas`;
+  $('corpo').innerHTML=l.map(c=>`<tr class="${!ab(c)||c.info?'':c.vencimento<HOJE?'venc':c.vencimento<=lim?'perto':''}"><td>${br(c.vencimento)}</td><td>${c.tipo}</td><td>${esc(c.fornecedor)}</td><td>${esc(c.descricao)}</td><td>${esc(c.empresa)}</td><td>${brl(+c.valor)}</td><td>${c.data_pagamento?br(c.data_pagamento):''}</td><td>${c.info?'Só registro':c.link?`<a href="${c.link}">Ver na Folha</a>`:`<button class="btn btn-secondary" data-id="${esc(c.id)}">${ab(c)?'Pagar / editar':'Editar'}</button>`}</td></tr>`).join('')||'<tr><td colspan="8">Nenhuma conta</td></tr>';
 }
 
 function selects(){
@@ -186,7 +200,11 @@ $('excluir').onclick=async()=>{if(confirm('Excluir esta conta?')){await PAG.doc(
 $('parar').onclick=async()=>{if(confirm('Não criar mais nos próximos meses?')){await FIX.doc(editando.fixa).update({ativa:false});fechar()}};
 $('nova').onclick=()=>abrir(null);$('fechar').onclick=fechar;
 $('corpo').onclick=e=>{const id=e.target.dataset.id;if(id)abrir(contas.find(c=>c.id===id))};
-$('ver').onchange=$('mes').onchange=()=>carregar().catch(e=>alert(e.message));$('ftipo').onchange=render;
+const recarrega=()=>carregar().catch(e=>alert(e.message));
+$('ver').onchange=()=>{const v=$('ver').value;$('campo').value=v==='pago'?'data_pagamento':'vencimento';$('de').value=v==='aberto'?'':HOJE.slice(0,4)+'-01-01';$('ate').value=v==='aberto'?'':HOJE;recarrega()};
+['campo','de','ate'].forEach(id=>$(id).onchange=recarrega);
+['ftipo','fgrupo','fforn','femp'].forEach(id=>$(id).onchange=render);
+$('limpar').onclick=()=>{['ftipo','fgrupo','fforn','femp','de','ate'].forEach(id=>$(id).value='');$('ver').value='aberto';$('campo').value='vencimento';recarrega()};
 
 async function listas(){
   const x=(await LISTAS.get()).data()||{};
@@ -196,7 +214,6 @@ async function listas(){
   $('l-grupo').innerHTML=op([...new Set(['Matéria-prima','Embalagem','Manutenção','Impostos','Água, luz e internet','Aluguel',...(x.grupos||[])])]);
   selects();
 }
-$('mes').value=MES;
 protegerRota().then(async()=>{try{await listas();await gerarFixas();await carregar()}catch(e){alert('Erro ao carregar: '+e.message)}});
 </script>
 </body>
