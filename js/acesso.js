@@ -94,6 +94,6 @@ function incluirLinkFerias(email) {
   if (!nav || nav.querySelector('a[href="ferias.html"]')) return;
   const a = document.createElement('a');
   a.href = 'ferias.html';
-  a.textContent = 'Férias';
+  a.textContent = 'Ocorrências';
   nav.insertBefore(a, nav.querySelector('a[href^="http"]'));
 }
