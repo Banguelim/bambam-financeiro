@@ -76,6 +76,7 @@ function incluirLinkPagar(email) {
 function ajustarMenuPorPermissao(email) {
   incluirLinkFolha(email);
   incluirLinkPagar(email);
+  incluirLinkFerias(email);
   const perms = PERMISSOES[String(email || '').toLowerCase()];
   if (!perms || perms === 'todas') return;
   const links = document.querySelectorAll('.topbar .nav a');
@@ -85,4 +86,14 @@ function ajustarMenuPorPermissao(email) {
       a.style.display = 'none';
     }
   });
+}
+
+function incluirLinkFerias(email) {
+  if (!podeAcessar(email, 'folha')) return;
+  const nav = document.querySelector('.topbar .nav');
+  if (!nav || nav.querySelector('a[href="ferias.html"]')) return;
+  const a = document.createElement('a');
+  a.href = 'ferias.html';
+  a.textContent = 'Férias';
+  nav.insertBefore(a, nav.querySelector('a[href^="http"]'));
 }
