@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BAMBAM · Férias</title>
+<link rel="stylesheet" href="css/base.css"><link rel="stylesheet" href="css/forms.css">
+<style>
+.lin{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px}
+.lin label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--text-secondary)}
+.lin input,.lin select{padding:8px}
+table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:8px;border-bottom:1px dashed var(--border);text-align:left}
+tr.venc td{color:var(--text-danger)}tr.perto td{color:var(--warning)}.rol{overflow-x:auto}
+</style>
+</head>
+<body>
+<div class="topbar"><span class="logo">BAMBAM <b>BABY</b></span>
+<nav class="nav"><a href="index.html">Painel</a><a href="pedido.html">Pedidos</a><a href="pedido-novo.html">Pedido Novo</a><a href="vendas-cadastros.html">Clientes</a><a href="contas-receber.html">Financeiro</a><a href="https://banguelim.github.io/bambam-producao/index.html">Produção ↗</a></nav>
+<div class="user"><span id="user-email">—</span><button class="logout" onclick="logout()">sair</button></div></div>
+<div class="wrap">
+<h1>Férias</h1>
+<p>Saldo = vencidas + em formação + ajustes − dias tirados desde 11/2026. Controle interno.</p>
+<div class="rol"><table><thead><tr><th>Funcionário</th><th>Vencidas</th><th>Tirar até</th><th>Em formação</th><th>Tirados</th><th>Saldo</th><th>Acordos</th></tr></thead><tbody id="corpo"></tbody></table></div>
+<h2>Registrar férias</h2>
+<div class="lin"><label>Funcionário<select id="quem"></select></label>
+<label>Início<input type="date" id="ini"></label><label>Volta ao trabalho<input type="date" id="volta"></label>
+<label>Como foi o acordo<input id="obs" size="40"></label>
+<button class="btn btn-primary" id="salvar">Salvar</button></div>
+<h2>Trazer dados da provisão</h2>
+<p>Cole o texto (uma linha por pessoa) e clique em Importar.</p>
+<textarea id="texto" rows="6" style="width:100%"></textarea>
+<p><button class="btn btn-secondary" id="importar">Importar</button></p>
+</div>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+<script src="js/firebase-config.js"></script><script src="js/acesso.js"></script><script src="js/auth.js"></script>
+<script>
+const col=db.collection('folha_funcionarios');
+const $=id=>document.getElementById(id);
+const esc=s=>String(s||'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const br=d=>d?d.split('-').reverse().join('/'):'';
+const HOJE=new Date().toLocaleDateString('sv-SE');
+let funcs=[];
+const dele=f=>(f.afast||[]).map((a,i)=>({...a,i})).filter(a=>a.tipo==='ferias'&&a.ini>='2026-11-01');
+const tirados=f=>dele(f).filter(a=>a.volta).reduce((s,a)=>s+Math.round((new Date(a.volta)-new Date(a.ini))/864e5),0);
+
+function render(){
+  const limite=new Date(Date.now()+90*864e5).toLocaleDateString('sv-SE');
+  $('corpo').innerHTML=funcs.filter(f=>!f.saida&&(f.ferias_pdf||dele(f).length)).map(f=>{
+    const p=f.ferias_pdf||{venc:0,prov:0}, t=tirados(f), ajuste=(f.banco||[]).reduce((s,b)=>s+b.dias,0);
+    const aberto=Math.max(0,p.venc-t);
+    const cls=!aberto||!p.limite?'':p.limite<HOJE?'venc':p.limite<=limite?'perto':'';
+    return `<tr class="${cls}"><td>${esc(f.nome)}</td><td>${p.venc}</td><td>${aberto?br(p.limite):''}</td><td>${p.prov}</td><td>${t}</td><td><b>${p.venc+p.prov+ajuste-t}</b></td><td>${dele(f).map(a=>`${br(a.ini)} a ${a.volta?br(a.volta):'sem volta'} ${esc(a.obs)} <a href="#" data-id="${f.id}" data-i="${a.i}">excluir</a>`).join('<br>')}</td></tr>`;
+  }).join('')||'<tr><td colspan="7">Nada registrado. Importe a provisão abaixo.</td></tr>';
+}
+async function carregar(){
+  funcs=(await col.get()).docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.nome.localeCompare(b.nome));
+  $('quem').innerHTML=funcs.filter(f=>!f.saida).map(f=>`<option value="${f.id}">${esc(f.nome)}</option>`).join('');
+  render();
+}
+const falha=e=>{console.error(e);alert('Não foi possível concluir. Aperte Ctrl+F5 e tente de novo.')};
+
+$('salvar').onclick=async()=>{
+  const f=funcs.find(x=>x.id===$('quem').value), ini=$('ini').value, volta=$('volta').value;
+  if(!f||!ini||!volta||volta<=ini)return alert('Informe o funcionário, o início e uma volta depois do início');
+  try{await col.doc(f.id).update({afast:[...(f.afast||[]),{tipo:'ferias',ini,volta,obs:$('obs').value.trim()}]});$('ini').value=$('volta').value=$('obs').value='';await carregar()}catch(e){falha(e)}
+};
+$('corpo').onclick=async e=>{
+  const {id,i}=e.target.dataset;if(!id)return;e.preventDefault();
+  if(!confirm('Excluir este registro de férias?'))return;
+  const f=funcs.find(x=>x.id===id);
+  try{await col.doc(id).update({afast:f.afast.filter((_,j)=>j!==+i)});await carregar()}catch(x){falha(x)}
+};
+
+// linha: NOME;dias vencidos;tirar até (AAAA-MM-DD);dias em formação
+const partes=n=>n.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().trim().split(/\s+/);
+function achar(nome){
+  const a=partes(nome);
+  const pts=funcs.filter(f=>!f.saida).map(f=>{const b=partes(f.nome);let n=0;while(n<a.length&&a[n]===b[n])n++;return{f,n}}).sort((x,y)=>y.n-x.n);
+  return pts[0]&&pts[0].n&&(!pts[1]||pts[1].n<pts[0].n)?pts[0].f:null;
+}
+$('importar').onclick=async()=>{
+  const faltou=[];let ok=0;
+  try{
+    for(const linha of $('texto').value.split('\n').filter(x=>x.includes(';'))){
+      const [nome,venc,limite,prov]=linha.split(';').map(x=>x.trim()), f=achar(nome);
+      if(!f){faltou.push(nome);continue}
+      await col.doc(f.id).update({ferias_pdf:{venc:+venc||0,limite:limite||'',prov:+prov||0}});ok++;
+    }
+    await carregar();
+    alert(`${ok} importados.`+(faltou.length?' Não encontrei na Folha: '+faltou.join(', '):''));
+  }catch(e){falha(e)}
+};
+protegerRota().then(()=>carregar().catch(falha));
+</script>
+</body>
+</html>
