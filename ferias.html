@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>BAMBAM · Férias</title>
+<title>BAMBAM · Ocorrências</title>
 <link rel="stylesheet" href="css/base.css"><link rel="stylesheet" href="css/forms.css">
 <style>
 .lin{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px}
@@ -17,7 +17,13 @@ tr.venc td{color:var(--text-danger)}tr.perto td{color:var(--warning)}.rol{overfl
 <nav class="nav"><a href="index.html">Painel</a><a href="pedido.html">Pedidos</a><a href="pedido-novo.html">Pedido Novo</a><a href="vendas-cadastros.html">Clientes</a><a href="contas-receber.html">Financeiro</a><a href="https://banguelim.github.io/bambam-producao/index.html">Produção ↗</a></nav>
 <div class="user"><span id="user-email">—</span><button class="logout" onclick="logout()">sair</button></div></div>
 <div class="wrap">
-<h1>Férias</h1>
+<h1>Ocorrências</h1>
+<h2>Horas extras e faltas</h2>
+<div class="lin"><label>Mês trabalhado<input type="month" id="mes"></label><label>Acerto<select id="modo"><option value="pagar">Pagar extra e descontar falta</option><option value="trocar">Trocar (só a sobra)</option></select></label><label>Acréscimo da extra (%)<input type="number" id="pct" value="50"></label></div>
+<p>Cole o resumo copiado do ponto:</p><textarea id="ponto" rows="6" style="width:100%"></textarea>
+<p><button class="btn btn-secondary" id="calc">Calcular</button> <button class="btn btn-primary" id="lancar" style="display:none">Lançar na Folha</button></p>
+<div class="rol" id="previa"></div>
+<h2>Férias</h2>
 <p>Saldo = vencidas + em formação + ajustes − dias tirados desde 11/2026. Controle interno.</p>
 <div class="rol"><table><thead><tr><th>Funcionário</th><th>Vencidas</th><th>Tirar até</th><th>Em formação</th><th>Tirados</th><th>Saldo</th><th>Acordos</th></tr></thead><tbody id="corpo"></tbody></table></div>
 <h2>Registrar férias</h2>
@@ -89,6 +95,55 @@ $('importar').onclick=async()=>{
     }
     await carregar();
     alert(`${ok} importados.`+(faltou.length?' Não encontrei na Folha: '+faltou.join(', '):''));
+  }catch(e){falha(e)}
+};
+
+// horas extras e faltas: base = salário + por fora; o resultado vai para "Eventual" na Folha
+const lanc=db.collection('folha_lancamentos');
+let previa=[];
+const brl=v=>v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const hm=m=>`${Math.floor(m/60)}h${String(Math.round(m%60)).padStart(2,'0')}`;
+const divisor=m=>m<'2026-12'?220:m==='2026-12'?215:m<'2027-12'?210:m==='2027-12'?205:200;
+$('mes').value=new Date(new Date().getFullYear(),new Date().getMonth()-1,1).toLocaleDateString('sv-SE').slice(0,7);
+['mes','modo','pct','ponto'].forEach(id=>$(id).oninput=()=>{$('lancar').style.display='none';$('previa').innerHTML=''});
+$('calc').onclick=async()=>{
+  try{
+    const mes=$('mes').value, pct=Number($('pct').value)||0, trocar=$('modo').value==='trocar';
+    const docs={};(await lanc.get()).docs.forEach(d=>docs[d.id]=d.data());
+    const faltou=[];previa=[];
+    for(const linha of $('ponto').value.split('\n').filter(x=>x.includes(';'))){
+      const [nome,he,fa]=linha.split(';'), f=achar(nome);
+      if(!f){faltou.push(nome);continue}
+      let d=docs[`p_${mes}_${f.id}`];
+      if(!d){
+        const ant=Object.keys(docs).filter(k=>k.startsWith('p_')&&k.endsWith('_'+f.id)&&k.slice(2,9)<mes).sort().pop();
+        const h=[...(f.hist||[])].sort((a,b)=>a.de.localeCompare(b.de));
+        d=ant?docs[ant]:h.filter(x=>x.de<=mes).pop()||h[0]||{};
+      }
+      const hora=((d.salario||0)+(d.fora||0))/divisor(mes);
+      let e=+he||0, x=+fa||0;
+      if(trocar){const s=e-x;e=Math.max(s,0);x=Math.max(-s,0)}
+      const valor=Math.round((e/60*hora*(1+pct/100)-x/60*hora)*100)/100;
+      previa.push({f,valor,e,x,obs:`Ponto: extra ${hm(+he||0)}, falta ${hm(+fa||0)}, ${trocar?'trocadas':'sem troca'}, acréscimo ${pct}%`});
+    }
+    $('previa').innerHTML=`<table><thead><tr><th>Funcionário</th><th>Conta</th><th>Extra paga</th><th>Falta descontada</th><th>Valor</th></tr></thead><tbody>${previa.map(p=>`<tr><td>${esc(p.f.nome)}</td><td>${p.obs}</td><td>${hm(p.e)}</td><td>${hm(p.x)}</td><td><b>${brl(p.valor)}</b></td></tr>`).join('')}</tbody></table>`+(faltou.length?`<p>Não encontrei na Folha: ${esc(faltou.join(', '))}</p>`:'');
+    $('lancar').style.display=previa.length?'':'none';
+  }catch(e){falha(e)}
+};
+$('lancar').onclick=async()=>{
+  const mes=$('mes').value, pct=Number($('pct').value)||0;
+  if(pct<50&&previa.some(p=>p.e>0)&&!confirm('Hora extra paga com menos de 50% de acréscimo contraria a lei. Lançar mesmo assim?'))return;
+  try{
+    let n=0;const pagos=[];
+    for(const p of previa){
+      const pg=lanc.doc(`p_${mes}_${p.f.id}`), s=await pg.get();
+      if(s.exists&&s.data().pago){pagos.push(p.f.nome);continue}
+      const ref=s.exists?pg:lanc.doc(`m_${mes}_${p.f.id}`), d=(s.exists?s:await ref.get()).data()||{};
+      // relançar troca o valor anterior do ponto, sem somar duas vezes
+      await ref.set({eventual:Math.round(((d.eventual||0)-(d.hx||0)+p.valor)*100)/100,hx:p.valor,hxobs:p.obs},{merge:true});n++;
+    }
+    $('lancar').style.display='none';
+    alert(`${n} lançados na Folha.`+(pagos.length?' Já pagos, não alterei: '+pagos.join(', '):''));
   }catch(e){falha(e)}
 };
 protegerRota().then(()=>carregar().catch(falha));
