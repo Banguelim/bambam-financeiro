@@ -88,11 +88,33 @@ function render() {
     const d = dados(f,mes), t = total(d);
     if (d.pago) pago += t; else falta += t;
     vales += d.vale||0;
-    return `<tr><td><a href="#" onclick="abrir('${f.id}');return false">${esc(f.nome)}</a>${afastNoMes(f,mes).map(a => ` <small>(${nomeTipo(a)})</small>`).join('')}</td><td>${brl(d.vale)}</td><td><b>${brl(t)}</b></td>
+    return `<tr><td><a href="#" onclick="abrir('${f.id}');return false">${esc(f.nome)}</a>${f.banco ? ` <small>· férias: ${saldo(f)} dias</small>` : ''}${afastNoMes(f,mes).map(a => ` <small>(${nomeTipo(a)})</small>`).join('')}</td><td>${brl(d.vale)}</td><td><b>${brl(t)}</b></td>
       <td>${d.pago ? 'Pago em '+d.pago : `<button class="btn btn-secondary" onclick="pagar('${f.id}')">Marcar pago</button>`}</td></tr>`;
   }).join('');
   $('falta').textContent = brl(falta); $('pago').textContent = brl(pago); $('vales').textContent = brl(vales);
   ficha();
+}
+// banco de férias: dias lançados menos os dias de férias registrados desde 11/2026
+const diasEntre = (a,b) => Math.round((new Date(b)-new Date(a))/864e5);
+const tirados = f => (f.afast||[]).filter(a => a.tipo==='ferias' && a.volta && a.ini >= '2026-11-01').reduce((s,a) => s+diasEntre(a.ini,a.volta),0);
+const saldo = f => (f.banco||[]).reduce((s,b) => s+b.dias,0) - tirados(f);
+function bancoHtml(f) {
+  const linhas = (f.banco||[]).map((b,i) => `<tr><td>${b.dias}</td><td>${dataBr(b.limite)}</td><td>${esc(b.obs)}</td><td><button class="btn btn-secondary" onclick="excluirBanco(${i})">Excluir</button></td></tr>`).join('');
+  return `<h3>Banco de férias: saldo de ${saldo(f)} dias (tirados: ${tirados(f)})</h3>
+    <div class="linha"><label>Dias a favor<input type="number" id="bf-dias"></label>
+    <label>Tirar até<input type="date" id="bf-limite"></label>
+    <label>Acordo / observação<input id="bf-obs" size="40"></label>
+    <button class="btn btn-secondary" onclick="lancarBanco()">Lançar</button></div>
+    ${linhas ? `<table><thead><tr><th>Dias</th><th>Tirar até</th><th>Acordo</th><th></th></tr></thead><tbody>${linhas}</tbody></table>` : ''}`;
+}
+function lancarBanco() {
+  const f = funcs.find(x => x.id === aberto), dias = Number($('bf-dias').value);
+  if (!dias) return alert('Informe os dias');
+  atualizarFunc({banco: [...(f.banco||[]), {dias, limite: $('bf-limite').value, obs: $('bf-obs').value.trim()}]});
+}
+function excluirBanco(i) {
+  const f = funcs.find(x => x.id === aberto);
+  if (confirm('Excluir este lançamento?')) atualizarFunc({banco: f.banco.filter((_,j) => j !== i)});
 }
 function ficha() {
   const f = funcs.find(x => x.id === aberto), mes = $('mes').value;
@@ -101,7 +123,7 @@ function ficha() {
   const d = dados(f,mes), trava = d.pago ? 'disabled' : '';
   const doMes = afastNoMes(f,mes);
   const aviso = doMes.length ? `<p><b>Atenção: ${doMes.map(nomeTipo).join(', ')} neste mês. Confira o salário.</b></p>` : '';
-  const afast = (f.afast||[]).map((a,i) => `<tr><td>${nomeTipo(a)}</td><td>${dataBr(a.ini)}</td><td>${a.volta ? dataBr(a.volta) : 'Em aberto'}</td><td><button class="btn btn-secondary" onclick="mudarVolta(${i})">Informar volta</button> <button class="btn btn-secondary" onclick="excluirAfast(${i})">Excluir</button></td></tr>`).join('');
+  const afast = (f.afast||[]).map((a,i) => `<tr><td>${nomeTipo(a)}${a.obs ? `<br><small>${esc(a.obs)}</small>` : ''}</td><td>${dataBr(a.ini)}</td><td>${a.volta ? dataBr(a.volta) : 'Em aberto'}</td><td><button class="btn btn-secondary" onclick="mudarVolta(${i})">Informar volta</button> <button class="btn btn-secondary" onclick="excluirAfast(${i})">Excluir</button></td></tr>`).join('');
   const hist = [];
   for (let i = Math.max(idx(mes), idx(INI)); i >= idx(INI); i--) {
     const m = mesDe(i); if (!noMes(f,m)) continue;
@@ -118,8 +140,10 @@ function ficha() {
      <label>Registrar<select id="oc-tipo" style="padding:8px" onchange="tipoMudou()"><option value="ferias">Férias</option><option value="medica">Licença médica</option><option value="maternidade">Licença maternidade</option><option value="saida">Saiu da empresa</option></select></label>
      <label><span id="oc-rotulo">Início</span><input type="date" id="oc-ini"></label>
      <label id="oc-volta-caixa">Volta ao trabalho<input type="date" id="oc-volta"></label>
+     <label>Acordo / observação<input id="oc-obs" size="30"></label>
      <button class="btn btn-secondary" onclick="registrar()">Salvar</button></div>
     ${afast ? `<h3>Férias e licenças</h3><div class="rolagem"><table><thead><tr><th>Tipo</th><th>Início</th><th>Volta</th><th></th></tr></thead><tbody>${afast}</tbody></table></div>` : ''}
+    ${bancoHtml(f)}
     <h3>Histórico</h3><table><thead><tr><th>Mês trabalhado</th><th>Vale</th><th>Pagamento</th><th>Situação</th></tr></thead><tbody>${hist.join('')}</tbody></table>`;
 }
 function abrir(id) { aberto = id; ficha(); $('ficha').scrollIntoView(); }
@@ -152,7 +176,7 @@ function registrar() {
     return;
   }
   if (volta && volta <= ini) return alert('A volta deve ser depois do início');
-  atualizarFunc({afast: [...(f.afast||[]), {tipo, ini, volta}]});
+  atualizarFunc({afast: [...(f.afast||[]), {tipo, ini, volta, obs: $('oc-obs').value.trim()}]});
 }
 function mudarVolta(i) {
   const lista = [...funcs.find(x => x.id === aberto).afast];
