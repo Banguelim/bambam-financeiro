@@ -26,11 +26,15 @@ tr.venc td{color:var(--text-danger)}tr.perto td{color:var(--warning)}.rol{overfl
 <h2>Férias</h2>
 <p>Saldo = vencidas + em formação + ajustes − dias tirados desde 11/2026. Controle interno.</p>
 <div class="rol"><table><thead><tr><th>Funcionário</th><th>Vencidas</th><th>Tirar até</th><th>Em formação</th><th>Tirados</th><th>Saldo</th><th>Acordos</th></tr></thead><tbody id="corpo"></tbody></table></div>
-<h2>Registrar férias</h2>
+<h2>Registrar férias, afastamento ou saída</h2>
 <div class="lin"><label>Funcionário<select id="quem"></select></label>
+<label>Tipo<select id="tipo"><option value="ferias">Férias</option><option value="medica">Licença médica</option><option value="maternidade">Licença maternidade</option><option value="remunerado">Outro afastamento remunerado</option><option value="nao_remunerado">Afastamento não remunerado</option><option value="saida">Saiu da empresa</option></select></label>
 <label>Início<input type="date" id="ini"></label><label>Volta ao trabalho<input type="date" id="volta"></label>
 <label>Como foi o acordo<input id="obs" size="40"></label>
 <button class="btn btn-primary" id="salvar">Salvar</button></div>
+<h2>Registros</h2>
+<div class="lin"><label>Funcionário<select id="rq"></select></label><label>Tipo<select id="rt"></select></label><label>De<input type="date" id="rde"></label><label>Até<input type="date" id="rate"></label></div>
+<div class="rol"><table><thead><tr><th>Funcionário</th><th>Tipo</th><th>Início</th><th>Volta</th><th>Acordo / observação</th><th></th></tr></thead><tbody id="regs"></tbody></table></div>
 <h2>Trazer dados da provisão</h2>
 <p>Cole o texto (uma linha por pessoa) e clique em Importar.</p>
 <textarea id="texto" rows="6" style="width:100%"></textarea>
@@ -48,6 +52,7 @@ const br=d=>d?d.split('-').reverse().join('/'):'';
 const HOJE=new Date().toLocaleDateString('sv-SE');
 let funcs=[];
 const dele=f=>(f.afast||[]).map((a,i)=>({...a,i})).filter(a=>a.tipo==='ferias'&&a.ini>='2026-11-01');
+const nomes=id=>[...$('tipo').options].find(o=>o.value===id)?.text||id;
 const tirados=f=>dele(f).filter(a=>a.volta).reduce((s,a)=>s+Math.round((new Date(a.volta)-new Date(a.ini))/864e5),0);
 
 function render(){
@@ -62,14 +67,38 @@ function render(){
 async function carregar(){
   funcs=(await col.get()).docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.nome.localeCompare(b.nome));
   $('quem').innerHTML=funcs.filter(f=>!f.saida).map(f=>`<option value="${f.id}">${esc(f.nome)}</option>`).join('');
-  render();
+  const q=$('rq').value;
+  $('rq').innerHTML='<option value="">Todos</option>'+funcs.map(f=>`<option value="${f.id}">${esc(f.nome)}</option>`).join('');$('rq').value=q;
+  if(!$('rt').options.length)$('rt').innerHTML='<option value="">Todos</option>'+$('tipo').innerHTML;
+  render();registros();
 }
+function registros(){
+  const q=$('rq').value,t=$('rt').value,de=$('rde').value,ate=$('rate').value;
+  const l=funcs.flatMap(f=>(f.afast||[]).map((a,i)=>({...a,i,f})).concat(f.saida?[{tipo:'saida',ini:f.saida,volta:'',i:-1,f}]:[]))
+    .filter(a=>(!q||a.f.id===q)&&(!t||a.tipo===t)&&(!de||!a.volta||a.volta>=de)&&(!ate||a.ini<=ate)).sort((a,b)=>b.ini.localeCompare(a.ini));
+  $('regs').innerHTML=l.map(a=>`<tr><td>${esc(a.f.nome)}</td><td>${nomes(a.tipo)}</td><td>${br(a.ini)}</td><td>${a.tipo==='saida'?'':a.volta?br(a.volta):'Em aberto'}</td><td>${esc(a.obs)}</td><td>${a.i<0?'':`<button class="btn btn-secondary" data-f="${a.f.id}" data-v="${a.i}">Informar volta</button> <button class="btn btn-secondary" data-f="${a.f.id}" data-x="${a.i}">Excluir</button>`}</td></tr>`).join('')||'<tr><td colspan="6">Nenhum registro</td></tr>';
+}
+['rq','rt','rde','rate'].forEach(id=>$(id).onchange=registros);
+$('regs').onclick=async e=>{
+  const {f:id,v,x}=e.target.dataset;if(!id)return;
+  const f=funcs.find(k=>k.id===id);let lista=[...f.afast];
+  if(x!==undefined){if(!confirm('Excluir este registro?'))return;lista.splice(+x,1)}
+  else{
+    const m=(prompt('Data da volta ao trabalho (DD/MM/AAAA):')||'').match(/^(\d{2})\/(\d{2})\/(\d{4})$/), volta=m&&`${m[3]}-${m[2]}-${m[1]}`;
+    if(!volta||volta<=lista[+v].ini)return;
+    lista[+v]={...lista[+v],volta};
+  }
+  try{await col.doc(id).update({afast:lista});await carregar()}catch(k){falha(k)}
+};
 const falha=e=>{console.error(e);alert('Não foi possível concluir. Aperte Ctrl+F5 e tente de novo.')};
 
 $('salvar').onclick=async()=>{
   const f=funcs.find(x=>x.id===$('quem').value), ini=$('ini').value, volta=$('volta').value;
-  if(!f||!ini||!volta||volta<=ini)return alert('Informe o funcionário, o início e uma volta depois do início');
-  try{await col.doc(f.id).update({afast:[...(f.afast||[]),{tipo:'ferias',ini,volta,obs:$('obs').value.trim()}]});$('ini').value=$('volta').value=$('obs').value='';await carregar()}catch(e){falha(e)}
+  const tipo=$('tipo').value;
+  if(!f||!ini)return alert('Informe o funcionário e a data');
+  if(tipo==='saida'){if(confirm(`Registrar a saída de ${f.nome} em ${br(ini)}?`)){try{await col.doc(f.id).update({saida:ini});await carregar()}catch(e){falha(e)}}return}
+  if(volta&&volta<=ini)return alert('A volta deve ser depois do início');
+  try{await col.doc(f.id).update({afast:[...(f.afast||[]),{tipo,ini,volta,obs:$('obs').value.trim()}]});$('ini').value=$('volta').value=$('obs').value='';await carregar()}catch(e){falha(e)}
 };
 $('corpo').onclick=async e=>{
   const {id,i}=e.target.dataset;if(!id)return;e.preventDefault();
