@@ -21,7 +21,7 @@
 <body>
 <div class="topbar">
  <span class="logo">BAMBAM <b>BABY</b></span>
- <nav class="nav"><a href="index.html">Painel</a><a href="contas-receber.html">Financeiro</a><a href="folha.html" class="ativo">Folha</a></nav>
+ <nav class="nav"><a href="index.html">Painel</a><a href="contas-receber.html">Financeiro</a><a href="contas-pagar.html">A Pagar</a><a href="ferias.html">Ocorrências</a><a href="folha.html" class="ativo">Folha</a></nav>
  <div class="user"><span id="user-email">—</span><button class="logout" onclick="logout()">sair</button></div>
 </div>
 <div class="wrap">
@@ -56,7 +56,7 @@ const br = m => m.split('-').reverse().join('/');
 const idx = m => { const [a,b] = m.split('-').map(Number); return a*12+b-1; };
 const mesDe = i => `${Math.floor(i/12)}-${String(i%12+1).padStart(2,'0')}`;
 let funcs = [], docs = {}, aberto = '';
-const TIPOS = {ferias:'Férias', medica:'Licença médica', maternidade:'Licença maternidade'};
+const TIPOS = {ferias:'Férias', medica:'Licença médica', maternidade:'Licença maternidade', remunerado:'Afastamento remunerado', nao_remunerado:'Afastamento NÃO remunerado'};
 const dataBr = d => d ? d.split('-').reverse().join('/') : '';
 const nomeTipo = a => TIPOS[a.tipo] || 'Afastamento';
 const afastNoMes = (f, mes) => (f.afast||[]).filter(a => a.ini <= mes+'-31' && (!a.volta || a.volta > mes+'-01'));
@@ -114,12 +114,7 @@ function ficha() {
     <p><b style="font-size:24px">A pagar: ${brl(total(d))}</b></p>
     <p>${d.pago ? `<button class="btn btn-secondary" onclick="desfazer()">Desfazer pago para alterar</button>` : `<button class="btn btn-primary" onclick="pagar('${f.id}')">Marcar pago</button>`}
      <button class="btn btn-secondary" onclick="aberto='';ficha()">Fechar</button></p>
-    <div class="linha">
-     <label>Registrar<select id="oc-tipo" style="padding:8px" onchange="tipoMudou()"><option value="ferias">Férias</option><option value="medica">Licença médica</option><option value="maternidade">Licença maternidade</option><option value="saida">Saiu da empresa</option></select></label>
-     <label><span id="oc-rotulo">Início</span><input type="date" id="oc-ini"></label>
-     <label id="oc-volta-caixa">Volta ao trabalho<input type="date" id="oc-volta"></label>
-     <button class="btn btn-secondary" onclick="registrar()">Salvar</button></div>
-    ${afast ? `<h3>Férias e licenças</h3><div class="rolagem"><table><thead><tr><th>Tipo</th><th>Início</th><th>Volta</th><th></th></tr></thead><tbody>${afast}</tbody></table></div>` : ''}
+    <p><a href="ferias.html">Registrar férias, licença ou saída em Ocorrências</a></p>
     <h3>Histórico</h3><table><thead><tr><th>Mês trabalhado</th><th>Vale</th><th>Pagamento</th><th>Situação</th></tr></thead><tbody>${hist.join('')}</tbody></table>`;
 }
 function abrir(id) { aberto = id; ficha(); $('ficha').scrollIntoView(); }
